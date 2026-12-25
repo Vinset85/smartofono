@@ -1,0 +1,444 @@
+"""Il pannello deve funzionare senza Home Assistant, tranne la chiamata."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import stat
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+RPI = Path(__file__).resolve().parents[1]
+ROOT = RPI / "app"
+sys.path.insert(0, str(ROOT))
+
+
+def _manca(*moduli) -> bool:
+    for m in moduli:
+        if importlib.util.find_spec(m) is None:
+            print("skip:", m, "non installato")
+            return True
+    return False
+
+
+def _publisher():
+    from modules.mqtt_client import MqttPublisher
+    return MqttPublisher({
+        "broker": "127.0.0.1", "port": 1, "topic_chiamata": "c",
+        "topic_apertura": "a", "topic_evento": "e"})
+
+
+class _Finto:
+    """Client paho che registra i publish."""
+
+    def __init__(self):
+        self.inviati = []
+
+    def publish(self, topic, msg, qos=0, retain=False):
+        self.inviati.append((topic, msg, qos, retain))
+        return type("R", (), {"rc": 0})()
+
+
+def test_mqtt_scollegato_non_accoda_aperture_ne_chiamate():
+    if _manca("paho"):
+        return
+    p = _publisher()
+    p._client = _Finto()
+    p.publish_apertura("pin", "Luca")
+    p.publish_chiamata("chiamata_in_corso", "x")
+    p.publish("stato", "{}", retain=True)
+    assert p._client.inviati == []
+    p.publish_evento("tamper")
+    assert len(p._client.inviati) == 1
+    p._connected.set()
+    p.publish_apertura("pin", "Luca")
+    assert p._client.inviati[-1][0] == "a"
+    assert p._client.inviati[-1][2] == 0  # QoS 0: paho non la ritrasmette
+
+
+def test_mqtt_avvio_senza_broker_non_blocca():
+    if _manca("paho"):
+        return
+    p = _publisher()
+    t = time.monotonic()
+    p.start()
+    try:
+        assert time.monotonic() - t < 1.0
+        assert p._client._thread is not None and p._client._thread.is_alive()
+    finally:
+        p.stop()
+
+
+def test_mqtt_chiamata_retained_ignorata():
+    if _manca("paho"):
+        return
+    p = _publisher()
+    viste = []
+    p.on_chiamata(viste.append)
+
+    def msg(retain):
+        return type("M", (), {"topic": "c", "retain": retain,
+                              "payload": b'{"stato":"chiamata_in_corso"}'})()
+    p._on_message(None, None, msg(True))
+    assert viste == []
+    p._on_message(None, None, msg(False))
+    assert viste == ["chiamata_in_corso"]
+
+
+def test_campanello_offline_non_parte_da_solo():
+    if _manca("requests"):
+        return
+    from modules.connectivity import ConnectivityMonitor
+    stato = {"su": False}
+    mqtt = type("M", (), {"is_connected": lambda self: stato["su"]})()
+    c = ConnectivityMonitor(mqtt, {})
+    assert not c.is_online()  # broker assente: non aspetta il giro da 15 s
+    stato["su"] = True
+    assert c.is_online()
+    assert not hasattr(c, "queue_call")
+
+
+def test_nessun_download_in_avvio():
+    main = (ROOT / "main.py").read_text(encoding="utf-8")
+    build = main.split("    def build(self):", 1)[1].split("\n    def ", 1)[0]
+    for vietato in ("_scarica", "urlopen", "_ha_raggiungibile"):
+        assert vietato not in build, vietato
+    unit = (RPI / "systemd" / "videocitofono.service").read_text(encoding="utf-8")
+    direttive = [r for r in unit.splitlines() if not r.startswith("#")]
+    assert not any("network-online" in r for r in direttive)
+    inst = (RPI / "scripts" / "install.sh").read_text(encoding="utf-8")
+    assert "protect assets/sfondi/" in inst and "protect assets/avatars/" in inst
+
+
+def _pin(tmp):
+    from modules import pin_manager as pm
+    pm.USERS_FILE = Path(tmp) / "users.json"
+    return pm
+
+
+def test_users_rovinato_si_recupera():
+    if _manca("bcrypt", "yaml"):
+        return
+    pm = _pin(tempfile.mkdtemp())
+    cfg = {"utenti_bootstrap": [{"nome": "Admin", "pin": "1234", "ruolo": "admin"}]}
+    pm.bootstrap_users(cfg)
+    m = pm.PinManager(cfg)
+    assert m.set_user_pin("Luca", "246810")["ok"]
+    pm.USERS_FILE.write_text('[{"nome": "Lu', encoding="utf-8")
+    assert m.try_match("246810")["nome"] == "Luca"
+    # Revocato vuol dire revocato anche nella copia.
+    assert m.clear_user_pin("Luca")
+    pm.USERS_FILE.write_text("", encoding="utf-8")
+    assert m.try_match("246810") is None
+    # Rovinati entrambi: mai ritorno al PIN di fabbrica.
+    pm.USERS_FILE.write_text("x", encoding="utf-8")
+    pm.USERS_FILE.with_name("users.json.bak").write_text("x", encoding="utf-8")
+    pm.bootstrap_users(cfg)
+    assert m.try_match("1234") is None
+
+
+def test_pin_admin_non_duplicato():
+    if _manca("bcrypt", "yaml"):
+        return
+    m = _pin(tempfile.mkdtemp()).PinManager({})
+    m.set_admin_pin("1111")
+    m.set_user_pin("Luca", "2222")
+    try:
+        m.set_admin_pin("2222")
+        raise AssertionError("PIN duplicato accettato")
+    except ValueError:
+        pass
+    m.set_admin_pin("3333")
+    assert m.try_match("3333")["ruolo"] == "admin"
+
+
+def test_config_rovinata_app_parte():
+    if _manca("yaml"):
+        return
+    from modules import config
+    orig = config.ROOT
+    tmp = Path(tempfile.mkdtemp())
+    (tmp / "config").mkdir()
+    try:
+        config.ROOT = tmp
+        (tmp / "config/config.example.yaml").write_text("a: esempio\n")
+        (tmp / "config/config.yaml").write_text("a: [rotto\n")
+        assert config.load_config()["a"] == "esempio"
+        (tmp / "config/config.yaml.bak").write_text("a: copia\n")
+        assert config.load_config()["a"] == "copia"
+        (tmp / "config/config.override.yaml").write_text("{{{")
+        assert config.load_config()["a"] == "copia"
+    finally:
+        config.ROOT = orig
+
+
+def test_restore_config_tollerante():
+    if _manca("yaml"):
+        return
+    spec = importlib.util.spec_from_file_location(
+        "rcd", RPI / "scripts" / "restore_config_defaults.py")
+    r = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(r)
+    d = Path(tempfile.mkdtemp())
+    r.APP_CONFIG, r.EXAMPLE = d, d / "config.example.yaml"
+    r.TARGET, r.OVERRIDE = d / "config.yaml", d / "config.override.yaml"
+    r.EXAMPLE.write_text("ui: {a: 1}\nnuova: 2\n")
+    r.TARGET.write_text("ui: {a: 5}\nhome_assistant: {token: abc}\n")
+    r.OVERRIDE.write_text("ui: [rotto")
+    assert r.main() == 0
+    r.TARGET.write_text("ui: {a")  # corrente mancata a meta'
+    assert r.main() == 0
+    import yaml
+    fin = yaml.safe_load(r.TARGET.read_text())
+    assert fin["ui"]["a"] == 5 and fin["nuova"] == 2
+    assert fin["home_assistant"]["token"] == "abc"
+
+
+def test_backup_contiene_pin_e_config():
+    from modules.backup import BackupRunner
+    root = tempfile.mkdtemp()
+    for rel in ("app/data/users.json", "app/config/config.yaml",
+                "app/config/config.override.yaml"):
+        p = Path(root) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("{}")
+    os.makedirs(os.path.join(root, "backups"))
+    monco = Path(root) / "backups" / "vc-backup-20261022-000000.tar.gz.tmp"
+    monco.write_bytes(b"x")
+    b = BackupRunner({}, root=root)
+    b._pulisci_parziali()
+    assert not monco.exists()
+    out = b.snapshot()
+    assert out and stat.S_IMODE(os.stat(out).st_mode) == 0o600
+    with tarfile.open(out) as tf:
+        nomi = set(tf.getnames())
+    assert {"app/data/users.json", "app/config/config.yaml",
+            "app/config/config.override.yaml"} <= nomi
+
+
+def test_backup_non_riempie_il_disco():
+    import errno
+    from modules import backup as bk
+    root = tempfile.mkdtemp()
+    os.makedirs(os.path.join(root, "backups"))
+    f = Path(root) / "a.txt"
+    f.write_text("a")
+    b = bk.BackupRunner({"targets": [str(f)]}, root=root)
+    assert bk.PRIMO_SNAPSHOT_SEC >= 300  # niente archivi a ogni riavvio
+    minimo, add = bk.SPAZIO_MINIMO, tarfile.TarFile.add
+    try:
+        bk.SPAZIO_MINIMO = 1 << 62
+        assert b.snapshot() is None
+
+        def pieno(*_a, **_k):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        bk.SPAZIO_MINIMO, tarfile.TarFile.add = 0, pieno
+        assert b.snapshot() is None
+    finally:
+        bk.SPAZIO_MINIMO, tarfile.TarFile.add = minimo, add
+    assert os.listdir(b.dest_dir) == []
+
+
+class _Pn532Finto:
+    """PN532 su seriale: risponde solo alla velocita' a cui si trova."""
+    baud_chip = 921600
+
+    def __init__(self, _dev, baudrate, timeout=None):
+        self.baudrate, self._rx, self._nuova = baudrate, b"", None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        pass
+
+    in_waiting = property(lambda self: len(self._rx))
+
+    def reset_input_buffer(self):
+        self._rx = b""
+
+    def flush(self):
+        pass
+
+    def read(self, n):
+        out, self._rx = self._rx[:n], self._rx[n:]
+        return out
+
+    def write(self, dati):
+        cls = type(self)
+        if self.baudrate != cls.baud_chip:
+            return
+        ack = bytes.fromhex("0000ff00ff00")
+        if dati == ack:
+            if self._nuova:
+                cls.baud_chip, self._nuova = self._nuova, None
+            return
+        f = dati[dati.index(b"\x00\x00\xff"):]
+        ln = f[3]
+        corpo = f[5:5 + ln]
+        assert (f[3] + f[4]) & 0xFF == 0 and len(f) == ln + 7
+        assert (sum(corpo) + f[5 + ln]) & 0xFF == 0
+        if corpo[1] == 0x10:
+            self._nuova = {4: 115200}[corpo[2]]
+        self._rx = ack + bytes([0, 0, 0xFF, 2, 0xFE, 0xD5, corpo[1] + 1, 0, 0])
+
+
+def test_nfc_ritrova_il_chip_a_ogni_velocita():
+    from modules import nfc_reader as nr
+    vero, esiste = sys.modules.get("serial"), nr.os.path.exists
+    sys.modules["serial"] = type("S", (), {"Serial": _Pn532Finto})
+    nr.os.path.exists = lambda p: True
+    try:
+        # guasto reale di dicembre 2026: chip fermo a 921600, richiamato a 115200
+        for baud in (921600, 460800, 230400, 115200):
+            _Pn532Finto.baud_chip = baud
+            assert nr.allinea_pn532("tty:USB0:pn532") == baud
+            assert _Pn532Finto.baud_chip == 115200
+        _Pn532Finto.baud_chip = 0  # spento davvero
+        assert nr.allinea_pn532("tty:USB0:pn532") == 0
+    finally:
+        nr.os.path.exists = esiste
+        if vero is None:
+            del sys.modules["serial"]
+        else:
+            sys.modules["serial"] = vero
+
+
+def _rele(scrivi, ms=60):
+    from modules.door_gpio import DoorRelay
+    r = DoorRelay({"enabled": False, "pulse_ms": 100})
+    r.enabled, r._backend, r.pulse_s = True, "finto", ms / 1000.0
+    r._claim_output = lambda gpio: None
+    r._write = scrivi
+    return r
+
+
+def test_rele_si_spegne_sempre():
+    livelli, guasti = [], [2]
+
+    def scrivi(gpio, level):
+        if not level and guasti[0]:
+            guasti[0] -= 1
+            raise OSError("bus occupato")
+        livelli.append(level)
+    r = _rele(scrivi)
+    assert r.pulse("porta")
+    time.sleep(1.5)
+    assert livelli == [1, 0]
+
+
+def test_rele_trova_il_chip_per_nome():
+    from modules import door_gpio as dg
+
+    class Lg:
+        def __init__(self, chip):
+            self.chip, self.chiusi = chip, []
+
+        def gpiochip_open(self, n):
+            return n
+
+        def gpio_get_chip_info(self, h):
+            return [0, 32, f"gpiochip{h}", self.chip[h]]
+
+        def gpiochip_close(self, h):
+            self.chiusi.append(h)
+    vero = dg.glob.glob
+    try:
+        for chip in ({4: "pinctrl-rp1", 10: "gpio-brcmstb@1"},
+                     # kernel 6.12.119: al 4 c'e' un altro chip
+                     {0: "gpio-brcmstb@1", 4: "gpio-brcmstb@2", 15: "pinctrl-rp1"}):
+            dg.glob.glob = lambda _p, c=chip: [f"/dev/gpiochip{n}" for n in c]
+            lg = Lg(chip)
+            n = [k for k, v in chip.items() if v == "pinctrl-rp1"][0]
+            assert dg.apri_gpiochip(lg) == (n, n)
+            assert n not in lg.chiusi
+        dg.glob.glob = lambda _p: ["/dev/gpiochip4"]
+        assert dg.apri_gpiochip(Lg({4: "gpio-brcmstb@2"})) is None
+    finally:
+        dg.glob.glob = vero
+
+
+def test_rele_impulsi_sovrapposti():
+    eventi = []
+    r = _rele(lambda g, l: eventi.append((time.monotonic(), l)), ms=200)
+    r.pulse("porta")
+    time.sleep(0.1)
+    r.pulse("porta")
+    time.sleep(0.5)
+    assert [l for _, l in eventi] == [1, 1, 0]
+    assert eventi[2][0] - eventi[1][0] >= 0.19  # il secondo dura per intero
+
+
+def test_volti_nomi_ed_esiti():
+    if _manca("numpy"):
+        return
+    from modules.face_engine import FaceEngineFacade
+
+    class Dlib:
+        storage_dir = "/tmp"
+
+        def delete_user(self, n):
+            return {"ok": False}
+
+        def rename_user(self, a, b):
+            return {"ok": True}
+
+        def reload_library(self):
+            pass
+    f = FaceEngineFacade({"engine": "dlib"}, dlib_recognizer=Dlib())
+    assert f._sanitize_name(" Anna Rossi/.. ") == "Anna_Rossi"
+    assert f.delete_user("x") is False
+    assert f.rename_user("a", "b") is True
+
+
+def test_tts_senza_internet_passa_a_piper():
+    from modules import tts as t
+    vecchia = t.EDGE_ATTESA_SEC
+    t.EDGE_ATTESA_SEC = 0.2
+    try:
+        x = t.Tts(enabled=False)
+        x.cache_dir = tempfile.mkdtemp()
+        giri = []
+        fine = threading.Event()
+
+        def appesa(_testo):
+            giri.append(1)
+            fine.wait(5)
+            return False
+        x.prepara = appesa
+        t0 = time.monotonic()
+        assert x._speak_edge("ciao") is False
+        assert x._speak_edge("altra frase") is False  # in pausa: non riprova
+        assert time.monotonic() - t0 < 1.0 and len(giri) == 1
+        fine.set()
+    finally:
+        t.EDGE_ATTESA_SEC = vecchia
+
+
+def test_nfc_una_sola_apertura():
+    main = (ROOT / "main.py").read_text(encoding="utf-8")
+    corpo = main.split("def _on_nfc_tag", 1)[1].split("\n    def ", 1)[0]
+    ramo = corpo.split("handler(uid)", 1)[1].split("rec = ", 1)[0]
+    assert "return" in ramo
+    assert "rest_ok" not in (ROOT / "screens" / "nfc.py").read_text(encoding="utf-8")
+
+
+def test_segreti_non_nei_log():
+    main = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert 'cmd MQTT ignorato: %s", payload' not in main
+    assert '4-8 cifre): %r", pin' not in main
+
+
+def test_json_atomico():
+    from modules.atomico import leggi_json, scrivi_testo
+    p = Path(tempfile.mkdtemp()) / "x.json"
+    assert leggi_json(p, list) is None
+    scrivi_testo(p, json.dumps([1]))
+    assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    p.write_text("{}")  # tipo sbagliato: usa la copia
+    assert leggi_json(p, list) == [1]
+    assert not p.with_name("x.json.tmp").exists()

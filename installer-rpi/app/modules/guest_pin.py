@@ -134,21 +134,6 @@ class GuestPinManager:
             self._save()
             return True
 
-    def purge_expired(self) -> int:
-        now = int(time.time())
-        n = 0
-        with self._lock:
-            for k in list(self._records.keys()):
-                r = self._records[k]
-                if (not r.get("active") or
-                        r.get("expires_ts", 0) < now or
-                        r.get("uses", 0) >= r.get("max_uses", 1)):
-                    n += 1
-                    # Mantengo storicamente ma flag inattivo
-                    r["active"] = False
-            self._save()
-        return n
-
     def list(self, include_inactive: bool = True) -> List[Dict[str, Any]]:
         with self._lock:
             out: List[Dict[str, Any]] = []

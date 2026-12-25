@@ -4,7 +4,7 @@ grande "Chiamata in corso", nominativo del campanello, timer e bottone
 
 Niente preview camera in questa schermata: il visitatore vede solo il
 testo + bottone (UI minimal/visibile a distanza). La camera viene gia'
-trasmessa via go2rtc al popup HA del rispondente.
+trasmessa via LiveKit alla dashboard HA del rispondente.
 
 Quando il rispondente preme "videocamera" da HA arriva MQTT
 `videocitofono/responder/video=on` -> si passa a ConversationScreen che

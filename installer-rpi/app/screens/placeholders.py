@@ -6,32 +6,6 @@ from kivy.properties import BooleanProperty, NumericProperty, StringProperty
 from kivy.uix.screenmanager import Screen
 
 from .bg_screen import BgScreen
-from .widgets import PlaceholderScreenBase
-
-
-class PlaceholderScreen(PlaceholderScreenBase):
-    AUTO_BACK_SEC = 6
-
-    def __init__(self, app_ctx, bg_source: str | None = None, **kw):
-        super().__init__(bg_source=bg_source, **kw)
-        self.app_ctx = app_ctx
-        self._auto_back = None
-
-    def on_enter(self, *_):
-        self._auto_back = Clock.schedule_once(lambda *_: self.go_home(), self.AUTO_BACK_SEC)
-
-    def on_leave(self, *_):
-        if self._auto_back:
-            self._auto_back.cancel()
-            self._auto_back = None
-
-    def go_home(self) -> None:
-        self.app_ctx.activity_touch()
-        self.app_ctx.go_screen("home", instant=True)
-
-    def on_touch_down(self, touch):
-        self.app_ctx.activity_touch()
-        return super().on_touch_down(touch)
 
 
 class ResultScreen(BgScreen):

@@ -19,12 +19,17 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-from collections import Counter
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
 LOG = logging.getLogger(__name__)
+
+
+def _esito(res: Any) -> bool:
+    """dlib risponde con {"ok": ...}, ArcFace con un bool: un dict non vuoto
+    e' sempre vero, anche quando dice che l'operazione e' fallita."""
+    return bool(res.get("ok")) if isinstance(res, dict) else bool(res)
 
 
 class FaceEngineFacade:
@@ -83,6 +88,11 @@ class FaceEngineFacade:
         if self.engine_name == "dlib":
             return self.dlib
         return None
+
+    def _sanitize_name(self, nome: str) -> str:
+        """Nome della cartella volto = nome del record PIN abbinato."""
+        s = (nome or "").strip().replace(" ", "_")
+        return "".join(c for c in s if c.isalnum() or c in "_-")[:64]
 
     def list_users(self) -> List[Dict[str, Any]]:
         e = self.active_engine
@@ -148,7 +158,7 @@ class FaceEngineFacade:
             if e is None:
                 continue
             try:
-                if e.delete_user(nome):
+                if _esito(e.delete_user(nome)):
                     ok = True
             except Exception:
                 pass
@@ -159,7 +169,7 @@ class FaceEngineFacade:
         if e is None:
             return False
         try:
-            ok = e.rename_user(old, new)
+            ok = _esito(e.rename_user(old, new))
         except Exception:
             ok = False
         other = self.dlib if e is self.arc else self.arc
@@ -176,7 +186,7 @@ class FaceEngineFacade:
             if e is None:
                 continue
             try:
-                if e.update_user(nome, **kw):
+                if _esito(e.update_user(nome, **kw)):
                     ok = True
             except Exception:
                 pass
@@ -208,7 +218,8 @@ class FaceEngineFacade:
         if e is None:
             return None
         try:
-            return e.scan_frame(rgb)
+            # dlib si aspetta BGR (lo riconverte al suo interno).
+            return e.scan_frame(rgb if e is self.arc else rgb[..., ::-1])
         except Exception as ex:
             LOG.debug("scan_frame err: %s", ex)
             return None

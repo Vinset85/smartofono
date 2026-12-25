@@ -5,9 +5,6 @@
 #   ./scripts/deploy.sh
 #   DEPLOY_HOST=192.168.1.80 DEPLOY_USER=vinset ./scripts/deploy.sh
 #   UPGRADE_DEPS=1 ./scripts/deploy.sh   # pip upgrade (numpy 2 rompe picamera2)
-#
-# Se il Mac non raggiunge il Pi (SSH timeout) ma HA sì:
-#   HA_PASS='...' PI_PASS='...' ./scripts/deploy-via-ha.sh
 set -euo pipefail
 
 HOST="${DEPLOY_HOST:-192.168.1.185}"
@@ -27,6 +24,7 @@ rsync -avz --delete -e "$RSYNC_SSH" \
   --exclude='.git' \
   --exclude='__pycache__' \
   --exclude='*.pyc' \
+  --exclude='app/data/' \
   "${LOCAL_ROOT}/" "${RUSER}@${HOST}:${REMOTE_DIR}/"
 
 echo "==> Install dipendenze + copia in /opt, merge NFC se assente, restart"

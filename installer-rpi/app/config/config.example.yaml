@@ -225,16 +225,3 @@ audit:
     window_days: 60
     z_threshold: 2.5
     min_samples: 15
-voice_recognition:
-  enabled: false
-  storage_dir: /opt/videocitofono/data/voices
-  match_threshold: 0.75
-cloud_storage:
-  enabled: false
-  bucket: ''
-  prefix: rpi5/
-  region: us-east-1
-  endpoint_url: ''
-  access_key: ''
-  secret_key: ''
-  retention_days: 30

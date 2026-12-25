@@ -25,10 +25,13 @@ class PinScreen(BgScreen):
         # post-success (~200ms a "result"): senza questo, un secondo tap
         # rapido potrebbe aprire una seconda volta o triggerare errori.
         self._submitting = False
+        # True se le cifre a schermo sono gia' state provate senza successo.
+        self._provato = False
 
     def on_pre_enter(self, *_):
         self._pin = ""
         self._submitting = False
+        self._provato = False
         self._refresh()
         self.errore = False
         if self.app_ctx.pin_manager.in_lockout:
@@ -80,6 +83,7 @@ class PinScreen(BgScreen):
                 pass
             return
         if utente is not None:
+            self._provato = False
             self._submitting = True
             self.errore = False
             self.messaggio = f"Benvenuto {utente['nome']}"
@@ -89,8 +93,11 @@ class PinScreen(BgScreen):
         try:
             gp = getattr(self.app_ctx, "guest_pins", None)
             if gp is not None:
-                guest = gp.try_match(self._pin)
+                # Per entrare in Admin il PIN ospite non vale: non consumarlo.
+                admin = bool(getattr(self.app_ctx.app, "pending_admin", False))
+                guest = gp.try_match(self._pin, consume=not admin)
                 if guest is not None:
+                    self._provato = False
                     self._submitting = True
                     self.errore = False
                     label = guest.get("label") or "Ospite"
@@ -105,22 +112,36 @@ class PinScreen(BgScreen):
                     return
         except Exception as e:
             LOG.debug("guest pin check err: %s", e)
+        self._provato = True
         if len(self._pin) >= max_len:
             # Lunghezza max raggiunta senza match: fallimento, reset.
-            self.app_ctx.pin_manager.register_failure()
             self.errore = True
             self.messaggio = "PIN errato"
             self._pin = ""
+            self._conta_fallimento()
             try:
                 self.app_ctx.sound.play("error")
             except Exception:
                 pass
-            try:
-                self.app_ctx.record_event("pin_fail", method="pin",
-                                          success=False)
-            except Exception:
-                pass
             Clock.schedule_once(lambda *_: self._refresh(), 0.4)
+
+    def _conta_fallimento(self) -> None:
+        """Un codice provato e poi cancellato o abbandonato e' un tentativo:
+        senza contarlo si potrebbero provare tutti i PIN col tasto cancella."""
+        if not self._provato:
+            return
+        self._provato = False
+        pm = self.app_ctx.pin_manager
+        pm.register_failure()
+        try:
+            self.app_ctx.record_event("pin_fail", method="pin", success=False)
+        except Exception:
+            pass
+        if pm.in_lockout:
+            self.errore = True
+            self.messaggio = f"Bloccato per {pm.lockout_remaining}s"
+            self._pin = ""
+            self._refresh()
 
     def backspace(self) -> None:
         if self._submitting:
@@ -131,6 +152,7 @@ class PinScreen(BgScreen):
         self.errore = False
         if not self.messaggio.startswith("Bloccato"):
             self.messaggio = ""
+        self._conta_fallimento()
 
     def _apri(self, utente: dict) -> None:
         pending = bool(getattr(self.app_ctx.app, "pending_admin", False))
@@ -173,8 +195,8 @@ class PinScreen(BgScreen):
         genere = (utente.get("genere") or "").upper()
         saluto = build_greeting(nome_h, genere)
         result = self.manager.get_screen("result")
-        titolo = "Porta aperta" if scope == "porta" else "Cancello aperto"
-        image = "assets/door_open.png" if scope == "porta" else ""
+        titolo = "Cancello aperto" if scope == "cancello" else "Porta aperta"
+        image = "" if scope == "cancello" else "assets/door_open.png"
         result.mostra_risultato(
             success=True,
             titolo=titolo,
@@ -205,7 +227,8 @@ class PinScreen(BgScreen):
             from modules.camera_session import PicamSession  # type: ignore
             sess = PicamSession.instance()
             sess.acquire("face")
-            rgb = sess.capture("face")
+            bgr = sess.capture("face")  # "RGB888" di Picamera2 = canali BGR
+            rgb = None if bgr is None else bgr[..., ::-1].copy()
             sess.release()
         except Exception:
             rgb = None
@@ -225,6 +248,7 @@ class PinScreen(BgScreen):
             pass
 
     def on_leave(self, *_):
+        self._conta_fallimento()
         cur = getattr(self.manager, "current", "")
         if cur != "admin":
             try:

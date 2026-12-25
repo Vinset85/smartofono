@@ -1,5 +1,5 @@
 # CH340 del lettore PN532: evita che ModemManager/brltty lo catturino.
-# NON usare SYSTEMD_WANTS qui: riavviare nfc-prep al plug ri-resetta l'USB
+# NON usare SYSTEMD_WANTS qui: un reset del lettore al plug ri-resetta l'USB
 # e può far fallire il touch (1a86:e5e3) sullo stesso hub interno.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", \
   ENV{ID_MM_DEVICE_IGNORE}="1"

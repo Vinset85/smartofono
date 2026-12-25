@@ -13,20 +13,22 @@ import json
 import logging
 import os
 import sys
+import queue
 import threading
 import time
 from pathlib import Path
 
-# In ambiente kiosk senza X potresti voler forzare backend (decommentare):
-# os.environ.setdefault("KIVY_GL_BACKEND", "gl")
-# os.environ.setdefault("KIVY_WINDOW", "sdl2")
-
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+from kivy.config import Config
+
+# Tastiera a schermo per i campi di testo (schermata Admin): il pannello non ha
+# una tastiera fisica. Va deciso prima di creare la finestra.
+Config.set("kivy", "keyboard_mode", "systemanddock")
+
 from kivy.app import App
 from kivy.core.window import Window
-from kivy.lang import Builder
 from kivy.clock import Clock
 from kivy.core.text import LabelBase
 from kivy.uix.screenmanager import ScreenManager, NoTransition, FadeTransition
@@ -51,11 +53,20 @@ def _register_symbol_font():
                 return
             except Exception as e:
                 logging.getLogger("videocitofono").warning("Symbola register err: %s", e)
+    # Senza registrazione Kivy solleverebbe OSError al primo Label che lo usa
+    # e l'app non partirebbe: meglio un simbolo mancante.
+    try:
+        from kivy.resources import resource_find
+        LabelBase.register(name="Symbola", fn_regular=resource_find(
+            "data/fonts/DejaVuSans.ttf") or resource_find("data/fonts/Roboto-Regular.ttf"))
+    except Exception as e:
+        logging.getLogger("videocitofono").warning("Font di riserva err: %s", e)
 
 
 _register_symbol_font()
 
 from modules.config import load_config, _deep_merge
+from modules.atomico import scrivi_testo
 from modules.access_icons import bundled_icon_filenames
 from modules.mqtt_client import MqttPublisher
 from modules.ha_client import HaClient
@@ -84,33 +95,31 @@ from modules.anomaly import AnomalyDetector
 from modules.health import HealthReporter
 from modules.auto_enroll import AutoEnroller
 from modules.connectivity import ConnectivityMonitor
-from modules.voice_id import VoiceId
-from modules.cloud_storage import CloudUploader
 from modules.nfc_reader import NfcReader, NfcLibrary
 from modules.door_gpio import DoorRelay
 from modules.reed import ReedSwitch
 from modules.version import get_version
-from modules.go2rtc_control import pause_for_camera, resume_after_camera, set_idle_go2rtc_allowed
+from modules.go2rtc_control import pause_for_camera, set_idle_go2rtc_allowed
+try:
+    from modules import tv_frame
+    tv_frame.ensure_server()
+except Exception:
+    pass
 
-# Widget riutilizzabili (registrati prima del KV)
-from screens.widgets import (
-    RoundButton, CallButton, IconAccessButton, PlaceholderScreenBase,
-    GlassNumButton, PinActionButton,
-)  # noqa: F401
-from screens.icons import VectorIcon  # noqa: F401  registrato per uso in KV
+# L'import registra i widget nella Factory di Kivy prima che venga letto il KV.
+import screens.widgets  # noqa: F401
 
 # Schermate
 from screens.home import HomeScreen
 from screens.calling import CallingScreen
 from screens.conversation import ConversationScreen
 from screens.pin import PinScreen
-from screens.face import FaceScreen, FaceMeshOverlay  # noqa: F401  registrato per uso in KV
+from screens.face import FaceScreen
 from screens.nfc import NfcScreen
 from screens.admin import AdminScreen
 from screens.placeholders import (
     ResultScreen,
     ScreensaverScreen,
-    PlaceholderScreen,  # noqa: F401  registrato per kv
 )
 
 logging.basicConfig(
@@ -184,8 +193,6 @@ class AppContext:
         self.auto_enroller = getattr(app, "auto_enroller", None)
         self.unknown_tracker = getattr(app, "unknown_tracker", None)
         self.anomaly_det = getattr(app, "anomaly_det", None)
-        self.voice_id = getattr(app, "voice_id", None)
-        self.cloud = getattr(app, "cloud", None)
         self.health = None  # set dopo HealthReporter.start()
         self.touch = TouchController(cooldown_sec=0.45)
 
@@ -301,12 +308,6 @@ class VideocitofonoApp(App):
     # Builder.load_file: causerebbe duplicazione delle rule e widget doppi.
 
     def build(self):
-        # Touch capacitivo RPi: meno ghost point, risposta piu' diretta.
-        try:
-            Window.multitouch_on_demand = True
-        except Exception:
-            pass
-
         self.cfg = load_config(os.environ.get("VC_CONFIG"))
 
         # Re-inizializza il logging in base alla config (JSON + rotazione)
@@ -324,7 +325,7 @@ class VideocitofonoApp(App):
                 "mqtt.cmd_secret vuoto: i comandi su videocitofono/cmd "
                 "vengono accettati senza token")
         self.mqtt.on_connected(lambda: Clock.schedule_once(
-            lambda *_: (self._mqtt_republish_idle(), self._publish_nfc_status()), 0.4))
+            lambda *_: self._mqtt_ripubblica_stato(), 0.4))
         self.mqtt.start()
         self.ha = HaClient(self.cfg["home_assistant"])
         self.door_relay = DoorRelay(self.cfg.get("relay") or {})
@@ -459,18 +460,6 @@ class VideocitofonoApp(App):
                 )
             except Exception as _e:
                 LOG.warning("AnomalyDetector init err: %s", _e)
-
-        # ---- Voice ID + Cloud uploader (scaffold opzionali) ----
-        try:
-            self.voice_id = VoiceId(self.cfg.get("voice_recognition", {}))
-        except Exception as _e:
-            LOG.debug("VoiceId disabled: %s", _e)
-            self.voice_id = None
-        try:
-            self.cloud = CloudUploader(self.cfg.get("cloud_storage", {}))
-        except Exception as _e:
-            LOG.debug("CloudUploader disabled: %s", _e)
-            self.cloud = None
 
         self._config_pending: dict = {}
         self._config_pending_persist = False
@@ -619,17 +608,11 @@ class VideocitofonoApp(App):
         bg_init = ""
         if sfondo_init and sfondo_init != "default":
             cand = os.path.join(self.SFONDI_DIR, sfondo_init)
-            if not os.path.exists(cand):
-                ha_url = (self.cfg.get("home_assistant", {}) or {}).get("base_url", "").rstrip("/")
-                if ha_url:
-                    self._download_sfondo(ha_url + "/local/vc-sfondi/" + sfondo_init, sfondo_init)
+            # Qui niente rete: con HA spento ogni download aspetterebbe il suo
+            # timeout e systemd ucciderebbe l'app prima della Home. Cio' che
+            # manca arriva dopo, in background (_retry_ha_assets).
             if os.path.exists(cand):
                 bg_init = cand
-        # Precarica icone da HA prima della Home (evita flash icona vettoriale).
-        try:
-            self._sync_icons_from_config(refresh_ui=False)
-        except Exception as e:
-            LOG.warning("sync icone pre-home err: %s", e)
         sm.add_widget(HomeScreen(name="home", app_ctx=ctx, bg_source=bg_init))
         sm.add_widget(CallingScreen(name="calling", app_ctx=ctx, bg_source=bg_init))
         sm.add_widget(ConversationScreen(name="conversation", app_ctx=ctx, bg_source=bg_init))
@@ -645,7 +628,7 @@ class VideocitofonoApp(App):
         ))
         self.sm = sm
         self._ha_asset_retries = 0
-        Clock.schedule_once(self._retry_ha_assets, 20.0)
+        Clock.schedule_once(self._retry_ha_assets, 3.0)
         # Cleanup centralizzato del LiveKit session quando si esce
         # dal ciclo chiamata. Evita di replicare lo stop in ogni
         # path di terminazione (annullata/porta_aperta/terminata/timeout/
@@ -666,13 +649,13 @@ class VideocitofonoApp(App):
         self.mqtt.on_cmd(lambda payload: Clock.schedule_once(
             lambda *_: self._handle_cmd(payload), 0))
         # Video uplink dal browser HA (rispondi con videocamera): "on"
-        # apre la ConversationScreen che pulla rtsp://HA:8554/responder_av,
+        # apre la ConversationScreen, che lo riceve dalla room LiveKit;
         # "off" torna alla schermata appropriata.
         self.mqtt.on_responder_video(lambda raw: Clock.schedule_once(
             lambda *_: self._handle_responder_video(raw), 0))
         # Audio uplink dal browser HA (rispondi audio-only): "on" avvia
-        # WebRTCAudioController per consumare m=audio Opus da go2rtc HA
-        # (responder_av) e suonarlo via PulseAudio. RPi resta su
+        # WebRTCAudioController, che riceve la voce dalla room LiveKit e la
+        # suona via PulseAudio. RPi resta su
         # CallingScreen/ConversationScreen senza cambiare schermata.
         self.mqtt.on_responder_audio(lambda raw: Clock.schedule_once(
             lambda *_: self._handle_responder_audio(raw), 0))
@@ -1035,7 +1018,7 @@ class VideocitofonoApp(App):
             elif leaving_call:
                 self._motion_stop_fast()
                 self._release_call_camera()
-                self._schedule_post_call_camera(current)
+                self._schedule_post_call_camera()
             elif self.motion:
                 if current in ("calling", "conversation", "face"):
                     LOG.info("Motion stop (screen=%s)", current)
@@ -1156,8 +1139,7 @@ class VideocitofonoApp(App):
         except Exception as e:
             LOG.warning("PicamSession.release post-call err: %s", e)
 
-    def _schedule_post_call_camera(self, target_screen: str,
-                                   ref: str = "call") -> None:
+    def _schedule_post_call_camera(self, ref: str = "call") -> None:
         """Dopo chiamata: attendi libcamera libera, riavvia go2rtc, poi motion.
 
         `ref` deve combaciare col tag passato a pause_for_camera: il modulo
@@ -1309,33 +1291,6 @@ class VideocitofonoApp(App):
             self._preview_stato("errore", motivo=str(e)[:120])
             self._stop_preview_livekit("errore di avvio")
 
-    def _preview_jpeg_tick(self, *_):
-        try:
-            import cv2
-            from modules.camera_session import PicamSession
-            sess = PicamSession.instance()
-            arr = sess.capture("preview")
-            if arr is None:
-                sess.acquire("preview")
-                return
-            w, h = 640, 360
-            yuv = arr.reshape((h * 3 // 2, w))
-            rgb = cv2.cvtColor(yuv, cv2.COLOR_YUV420p2RGB)
-            bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-            ok, buf = cv2.imencode(
-                ".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
-            if not ok:
-                return
-            raw = buf.tobytes()
-            self.mqtt.publish(
-                "videocitofono/preview/jpeg", raw,
-                retain=False, qos=0)
-            if not getattr(self, "_preview_jpeg_ok", False):
-                self._preview_jpeg_ok = True
-                LOG.info("anteprima jpeg primo frame %dB", len(raw))
-        except Exception as e:
-            LOG.debug("preview jpeg: %s", e)
-
     def _arm_preview_timeout(self, ttl_sec: int) -> None:
         ev = getattr(self, "_preview_timer", None)
         if ev is not None:
@@ -1357,11 +1312,6 @@ class VideocitofonoApp(App):
             ev.cancel()
             self._preview_timer = None
 
-        evj = getattr(self, "_preview_jpeg_ev", None)
-        if evj is not None:
-            evj.cancel()
-            self._preview_jpeg_ev = None
-        self._preview_jpeg_ok = False
         if getattr(self.ctx, "lk_preview", None) is not None:
             self.ctx.lk_preview = None
             LOG.info("anteprima fermata (%s)", motivo or "-")
@@ -1410,6 +1360,17 @@ class VideocitofonoApp(App):
             LOG.info("MQTT chiamata idle retain (screen=%s)", cur or "n/a")
         except Exception as e:
             LOG.warning("MQTT idle publish err: %s", e)
+
+    def _mqtt_ripubblica_stato(self) -> None:
+        """Alla (ri)connessione HA riceve lo stato attuale: gli stati retained
+        non vengono accodati mentre il broker manca."""
+        self._mqtt_republish_idle()
+        if getattr(self, "sm", None) is None:
+            return
+        self._publish_nfc_status()
+        self._publish_volti_library()
+        self._publish_nfc_library()
+        self._publish_guest_pin_list()
 
     def _handle_chiamata(self, stato: str) -> None:
         """MQTT `videocitofono/chiamata`:
@@ -1512,10 +1473,10 @@ class VideocitofonoApp(App):
             LOG.error("handle_chiamata err: %s", e)
 
     def _handle_responder_video(self, raw: str) -> None:
-        """Trigger MQTT da HA: il browser ha avviato/chiuso il WHIP
-        publish del video del rispondente.
+        """Trigger MQTT da HA: il browser ha avviato/chiuso la
+        pubblicazione LiveKit del video del rispondente.
 
-        on  -> mostra ConversationScreen (pulla RTSP responder_av da HA).
+        on  -> mostra ConversationScreen.
         off -> il video del rispondente si e' chiuso. Comportamento:
             * se siamo in conversation con un overlay attivo
               (porta_aperta / chiamata terminata gia' in corso), NON
@@ -1557,12 +1518,11 @@ class VideocitofonoApp(App):
             LOG.error("handle_responder_video err: %s", e)
 
     def _handle_responder_audio(self, raw: str) -> None:
-        """Trigger MQTT da HA: il browser ha avviato/chiuso il WHIP
-        publish audio-only (modalita' "Risposta audio", senza video del
+        """Trigger MQTT da HA: il browser ha avviato/chiuso la
+        pubblicazione LiveKit audio-only (modalita' "Risposta audio", senza video del
         rispondente).
 
-        on  -> avvia WebRTCAudioController (consumer aiortc audio Opus
-               da go2rtc HA stream responder_av). RPi resta su
+        on  -> avvia WebRTCAudioController (audio dalla room). RPi resta su
                CallingScreen e sente la voce del rispondente.
         off -> ferma il consumer e chiude il player ffmpeg.
 
@@ -1715,9 +1675,9 @@ class VideocitofonoApp(App):
                         LOG.error("set_admin_pin err: %s", e)
                         self.mqtt.publish_evento("admin_pin_error", {"error": str(e)})
                 else:
-                    LOG.warning("PIN non valido (4-8 cifre): %r", pin)
+                    LOG.warning("PIN non valido (4-8 cifre): len=%d", len(pin))
             else:
-                LOG.warning("cmd MQTT ignorato: %s", payload)
+                LOG.warning("cmd MQTT ignorato: action=%r", action)
         except Exception as e:
             LOG.error("cmd handler err: %s", e)
 
@@ -1793,12 +1753,6 @@ class VideocitofonoApp(App):
                 pass
             self.nfc_reader = None
         self._nfc_cfg_active = None
-        try:
-            from modules.nfc_reader import NFC_PREP_STAMP
-            if os.path.isfile(NFC_PREP_STAMP):
-                os.remove(NFC_PREP_STAMP)
-        except OSError:
-            pass
 
     def _nfc_ensure_listening(self, *_):
         """Se NFC e' abilitato, il thread di ascolto deve restare vivo."""
@@ -1965,15 +1919,10 @@ class VideocitofonoApp(App):
             pass
         if mode != "online":
             return
-        conn = getattr(self, "connectivity", None)
-        if conn is None:
-            return
-        for camp_id, nome in conn.pop_pending_calls():
-            try:
-                LOG.info("flush chiamata accodata: %s (%s)", camp_id, nome)
-                self.sm.get_screen("home")._chiama(camp_id, nome)
-            except Exception as e:
-                LOG.warning("flush pending call err: %s", e)
+        # HA e' tornato: recupera sfondi e icone cambiati nel frattempo.
+        self._ha_asset_retries = 0
+        self._retry_ha_assets()
+        self._sync_icons_from_config()
 
     def _on_tamper(self, state: str) -> None:
         def _pub(*_):
@@ -2072,10 +2021,10 @@ class VideocitofonoApp(App):
         conn = getattr(self, "connectivity", None)
         if conn is not None:
             subs["service_mode"] = conn.service_mode
-            subs["pending_calls"] = conn.pending_calls_count
         else:
             subs["service_mode"] = "online" if subs["mqtt_connected"] else "limited"
-            subs["pending_calls"] = 0
+        # Le chiamate non si accodano piu'; la voce resta per i sensori HA.
+        subs["pending_calls"] = 0
         if lk and getattr(lk, "active", False):
             try:
                 lk_stats = lk.get_call_stats() if hasattr(lk, "get_call_stats") else {}
@@ -2114,16 +2063,23 @@ class VideocitofonoApp(App):
         path = "/opt/videocitofono/app/config/config.override.yaml"
         try:
             existing = {}
-            if os.path.exists(path):
-                with open(path) as f:
-                    existing = _yaml.safe_load(f) or {}
-            for k, v in override.items():
-                if isinstance(v, dict) and isinstance(existing.get(k), dict):
-                    existing[k].update(v)
-                else:
-                    existing[k] = v
-            with open(path, "w") as f:
-                _yaml.safe_dump(existing, f, allow_unicode=True, sort_keys=False)
+            for cand in (path, path + ".bak"):
+                try:
+                    with open(cand, encoding="utf-8") as f:
+                        letto = _yaml.safe_load(f)
+                except FileNotFoundError:
+                    continue
+                except Exception as e:
+                    LOG.error("override illeggibile (%s): %s", cand, e)
+                    continue
+                if isinstance(letto, dict):
+                    existing = letto
+                    break
+            # Ricorsivo: cambiare una sola voce annidata (es. la soglia di
+            # auto_recognize) non deve cancellare le altre.
+            existing = _deep_merge(existing, override)
+            scrivi_testo(path, _yaml.safe_dump(
+                existing, allow_unicode=True, sort_keys=False))
             LOG.info("config.override.yaml aggiornato: keys=%s", list(override.keys()))
             if persist_default:
                 self._persist_config_defaults(existing, override.keys())
@@ -2145,7 +2101,8 @@ class VideocitofonoApp(App):
                 if k in method_keys:
                     cur = self.cfg.get(k, {}) or {}
                     if isinstance(cur, dict) and isinstance(override[k], dict):
-                        cur.update(override[k])
+                        # Sul posto: i moduli tengono un riferimento a `cur`.
+                        cur.update(_deep_merge(cur, override[k]))
                         self.cfg[k] = cur
                     else:
                         self.cfg[k] = override[k]
@@ -2204,10 +2161,8 @@ class VideocitofonoApp(App):
             if not patch:
                 return
             updated = _deep_merge(base, patch)
-            tmp = base_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                _yaml.safe_dump(updated, f, allow_unicode=True, sort_keys=False)
-            os.replace(tmp, base_path)
+            scrivi_testo(base_path, _yaml.safe_dump(
+                updated, allow_unicode=True, sort_keys=False))
             LOG.info("config.yaml default aggiornato: keys=%s", list(patch.keys()))
             self.mqtt.publish_evento("config_defaults_saved",
                                      {"keys": list(patch.keys())})
@@ -2243,6 +2198,19 @@ class VideocitofonoApp(App):
         self.cfg["access_icons"] = cur
         LOG.info("access_icons live aggiornati: %s", cur)
         Clock.schedule_once(lambda *_: self._sync_icons_from_config(), 0)
+
+    def _aggiorna_icone_presto(self) -> None:
+        """Un solo ridisegno per raffica: al ritorno della rete HA consegna
+        insieme centinaia di comandi arretrati, e rifare la Home per ognuno
+        bloccava la UI fino all'intervento del watchdog."""
+        if getattr(self, "_icone_attesa", False):
+            return
+        self._icone_attesa = True
+
+        def _fai(*_):
+            self._icone_attesa = False
+            self._refresh_icon_screens()
+        Clock.schedule_once(_fai, 0.3)
 
     def _refresh_icon_screens(self) -> None:
         """Ricarica texture icone su Home e schermata NFC."""
@@ -2424,218 +2392,217 @@ class VideocitofonoApp(App):
         except Exception as e:
             LOG.warning("apply_audio_live err: %s", e)
 
-    def _sync_sfondi_library(self, files: list, base_url: str) -> None:
-        """Sync della libreria HA: ri-scarica SEMPRE i file presenti (così
-        sostituzioni con stesso nome vengono colte) e cancella gli orfani."""
-        if not isinstance(files, list):
-            return
-        try:
-            os.makedirs(self.SFONDI_DIR, exist_ok=True)
-        except Exception as e:
-            LOG.warning("mkdir sfondi err: %s", e)
-            return
-        ha_url = (self.cfg.get("home_assistant", {}) or {}).get("base_url", "").rstrip("/")
-        if not ha_url:
-            LOG.warning("sync sfondi: home_assistant.base_url mancante")
-            return
-        existing = set()
-        try:
-            existing = {fn for fn in os.listdir(self.SFONDI_DIR)
-                        if not fn.startswith(".")}
-        except Exception:
-            pass
-        # Scarica/aggiorna TUTTI i file della libreria (cache-busting per
-        # sostituzioni con stesso filename)
-        for fn in files:
-            if not fn or fn == "default":
-                continue
-            self._download_sfondo(ha_url + base_url + fn, fn)
-        # Pulisci file orfani (non più presenti nella libreria HA)
-        keep = set(files)
-        for fn in existing:
-            if fn not in keep:
-                try:
-                    os.remove(os.path.join(self.SFONDI_DIR, fn))
-                    LOG.info("sfondo orfano rimosso: %s", fn)
-                except Exception as e:
-                    LOG.warning("rimozione orfano %s err: %s", fn, e)
-        # Se lo sfondo selezionato è stato (ri)scaricato, forza refresh dello
-        # screensaver in modo che ricarichi la texture dal disco.
-        cur_sfondo = (self.cfg.get("ui", {}) or {}).get("sfondo", "")
-        if cur_sfondo and cur_sfondo != "default" and cur_sfondo in keep:
-            self._set_sfondo_live(cur_sfondo)
+    # ---------- Sfondi e icone da HA (sempre in background) ----------
+    # Tutto cio' che scarica gira su un solo thread: con HA spento o appeso la
+    # UI, i PIN, i badge e il watchdog non se ne accorgono.
 
-    def _download_sfondo(self, url: str, filename: str) -> str | None:
-        """Scarica un file da HA in /opt/videocitofono/app/assets/sfondi/.
-        Tenta l'URL fornito e, in caso di errore di connessione, fallback
-        automatico http<->https (HA puo' essere solo HTTPS)."""
-        import urllib.request, ssl, urllib.error
-        os.makedirs(self.SFONDI_DIR, exist_ok=True)
-        dst = os.path.join(self.SFONDI_DIR, filename)
+    def _in_background(self, chiave: str, fn, *args) -> None:
+        """Accoda `fn`; una richiesta uguale gia' in attesa non si ripete."""
+        if getattr(self, "_asset_q", None) is None:
+            self._asset_q = queue.Queue()
+            self._asset_attesa: set = set()
+            threading.Thread(target=self._asset_loop, daemon=True,
+                             name="ha-assets").start()
+        if chiave in self._asset_attesa:
+            return
+        self._asset_attesa.add(chiave)
+        self._asset_q.put((chiave, fn, args))
+
+    def _asset_loop(self) -> None:
+        while True:
+            chiave, fn, args = self._asset_q.get()
+            self._asset_attesa.discard(chiave)
+            try:
+                fn(*args)
+            except Exception as e:
+                LOG.warning("asset HA (%s): %s", chiave, e)
+
+    def _ha_base_url(self) -> str:
+        return str((self.cfg.get("home_assistant") or {}).get("base_url") or "").rstrip("/")
+
+    def _ha_raggiungibile(self) -> bool:
+        """Prova veloce della porta: evita una fila di timeout da 10 s."""
+        import socket
+        from urllib.parse import urlsplit
+        u = urlsplit(self._ha_base_url())
+        if not u.hostname:
+            return False
+        try:
+            porta = u.port or (443 if u.scheme == "https" else 80)
+            with socket.create_connection((u.hostname, porta), timeout=2.0):
+                return True
+        except (OSError, ValueError):
+            return False
+
+    def _scarica_da_ha(self, percorso: str, dst: str) -> str:
+        """Scarica un file da HA. Ritorna "ok", "assente" (HA risponde ma il
+        file non c'e') o "giu" (HA non risponde: inutile provare gli altri).
+        Il file locale cambia solo a download completo."""
+        import ssl
+        import urllib.error
+        import urllib.request
+        from urllib.parse import quote
+        nome = os.path.basename(dst)
+        url = self._ha_base_url() + quote(percorso)
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         urls = [url]
+        # HA puo' essere solo HTTPS (o solo HTTP): si prova anche l'altro.
         if url.startswith("http://"):
             urls.append("https://" + url[len("http://"):])
         elif url.startswith("https://"):
             urls.append("http://" + url[len("https://"):])
-        last_err = None
+        errore: object = None
         for u in urls:
             try:
-                req = urllib.request.Request(u, headers={"User-Agent": "videocitofono/1.0"})
+                req = urllib.request.Request(
+                    u, headers={"User-Agent": "videocitofono/1.0"})
                 with urllib.request.urlopen(req, timeout=10, context=ctx) as r:
-                    data = r.read()
-                if len(data) > 16 * 1024 * 1024:
-                    LOG.warning("download sfondo %s: troppo grande", filename)
-                    return None
-                with open(dst, "wb") as f:
+                    data = r.read(16 * 1024 * 1024 + 1)
+                if not data or len(data) > 16 * 1024 * 1024:
+                    LOG.warning("asset %s: dimensione non valida (%d)", nome, len(data))
+                    return "assente"
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                tmp = os.path.join(os.path.dirname(dst), "." + nome + ".tmp")
+                with open(tmp, "wb") as f:
                     f.write(data)
-                LOG.info("sfondo scaricato: %s (%d bytes) <- %s", filename, len(data), u)
-                return dst
+                os.replace(tmp, dst)
+                LOG.info("asset scaricato: %s (%d bytes)", nome, len(data))
+                return "ok"
+            except urllib.error.HTTPError as e:
+                if e.code < 500:
+                    LOG.warning("asset %s: HA risponde %s", nome, e.code)
+                    return "assente"
+                errore = e
             except Exception as e:
-                last_err = e
+                errore = e
+                if isinstance(e, TimeoutError) or isinstance(
+                        getattr(e, "reason", None), TimeoutError):
+                    break
+        LOG.info("asset %s: HA irraggiungibile, tengo locale (%s)", nome, errore)
+        return "giu"
+
+    def _scarica_libreria(self, files: list, base_url: str, cartella: str) -> bool:
+        """Aggiorna i file indicati. True solo se HA ha risposto a tutti."""
+        if not self._ha_raggiungibile():
+            LOG.info("libreria %s: HA irraggiungibile, tengo locale",
+                     os.path.basename(cartella))
+            return False
+        base = "/" + str(base_url).strip("/") + "/"
+        for fn in files:
+            if self._scarica_da_ha(base + fn, os.path.join(cartella, fn)) == "giu":
+                return False
+        return True
+
+    @staticmethod
+    def _nomi_file(files) -> list:
+        """Solo nomi semplici: niente percorsi che escano dalla cartella."""
+        out = []
+        for fn in files if isinstance(files, list) else []:
+            fn = os.path.basename(str(fn or "").strip())
+            if fn and fn != "default" and not fn.startswith(".") and fn not in out:
+                out.append(fn)
+        return out
+
+    @staticmethod
+    def _rimuovi_orfani(cartella: str, keep: set) -> None:
+        try:
+            presenti = os.listdir(cartella)
+        except OSError:
+            return
+        for fn in presenti:
+            if fn.startswith(".") or fn in keep:
                 continue
-        if os.path.exists(dst) and os.path.getsize(dst) > 0:
-            LOG.info("download sfondo %s: HA irraggiungibile, tengo locale", filename)
-            return dst
-        LOG.warning("download sfondo %s err: %s", filename, last_err)
-        return None
+            try:
+                os.remove(os.path.join(cartella, fn))
+                LOG.info("asset orfano rimosso: %s", fn)
+            except OSError as e:
+                LOG.warning("rimozione orfano %s err: %s", fn, e)
+
+    def _sfondo_attuale(self) -> str:
+        fn = os.path.basename(str((self.cfg.get("ui") or {}).get("sfondo") or "").strip())
+        return "" if fn == "default" else fn
+
+    def _sync_sfondi_library(self, files: list, base_url: str) -> None:
+        """Libreria sfondi inviata da HA: riscarica i file (coglie anche le
+        sostituzioni con lo stesso nome) e toglie quelli non piu' in elenco."""
+        nomi = self._nomi_file(files)
+        if nomi and self._ha_base_url():
+            self._in_background("sfondi", self._sync_sfondi_work, nomi, base_url)
+
+    def _sync_sfondi_work(self, nomi: list, base_url: str) -> None:
+        completo = self._scarica_libreria(nomi, base_url, self.SFONDI_DIR)
+        attuale = self._sfondo_attuale()
+        if completo:
+            self._rimuovi_orfani(self.SFONDI_DIR, set(nomi) | {attuale})
+        if attuale in nomi and os.path.exists(os.path.join(self.SFONDI_DIR, attuale)):
+            Clock.schedule_once(lambda *_: self._set_sfondo_live(attuale), 0)
+
+    def _icone_da_config(self) -> list:
+        """Icone citate in campanelli e access_icons."""
+        nomi = [c.get("icona") for c in self.cfg.get("campanelli", []) or []
+                if isinstance(c, dict)]
+        nomi += list((self.cfg.get("access_icons", {}) or {}).values())
+        return self._nomi_file(nomi)
 
     def _sync_icons_from_config(self, refresh_ui: bool = True) -> None:
-        """Scarica da HA le icone referenziate in campanelli e access_icons."""
-        names: set[str] = set(bundled_icon_filenames())
-        for c in self.cfg.get("campanelli", []) or []:
-            if isinstance(c, dict):
-                fn = (c.get("icona") or "").strip()
-                if fn and fn != "default":
-                    names.add(os.path.basename(fn))
-        for fn in (self.cfg.get("access_icons", {}) or {}).values():
-            fn = (fn or "").strip()
-            if fn and fn != "default":
-                names.add(os.path.basename(fn))
-        if not names:
-            return
-        self._sync_icone_library(sorted(names), "/local/vc-icone/", refresh_ui=refresh_ui)
+        """Aggiorna da HA le icone referenziate in campanelli e access_icons."""
+        nomi = sorted(set(bundled_icon_filenames()) | set(self._icone_da_config()))
+        self._sync_icone_library(nomi, "/local/vc-icone/", refresh_ui=refresh_ui)
 
     def _sync_icone_library(self, files: list, base_url: str,
                             refresh_ui: bool = True) -> None:
-        """Analogo di _sync_sfondi_library ma per le icone campanelli.
-        Scarica/aggiorna i file in AVATARS_DIR; rimuove gli orfani; al
-        termine forza refresh della HomeScreen cosi' i pulsanti
-        ricaricano la texture.
-        """
-        if not isinstance(files, list):
-            return
-        try:
-            os.makedirs(self.AVATARS_DIR, exist_ok=True)
-        except Exception as e:
-            LOG.warning("mkdir avatars err: %s", e)
-            return
-        ha_url = (self.cfg.get("home_assistant", {}) or {}).get("base_url", "").rstrip("/")
-        if not ha_url:
-            LOG.warning("sync icone: home_assistant.base_url mancante")
-            return
-        existing = set()
-        try:
-            existing = {fn for fn in os.listdir(self.AVATARS_DIR)
-                        if not fn.startswith(".")}
-        except Exception:
-            pass
-        for fn in files:
-            if not fn or fn == "default":
-                continue
-            self._download_icona(ha_url + base_url + fn, fn)
-        # Pulisci orfani (preserva default.png e PNG bundled di default).
-        keep = set(files) | {"default.png"} | set(bundled_icon_filenames())
-        for fn in existing:
-            if fn not in keep:
-                try:
-                    os.remove(os.path.join(self.AVATARS_DIR, fn))
-                    LOG.info("icona orfana rimossa: %s", fn)
-                except Exception as e:
-                    LOG.warning("rimozione orfano icona %s err: %s", fn, e)
-        try:
-            if refresh_ui:
-                Clock.schedule_once(lambda *_: self._refresh_icon_screens(), 0)
-        except Exception as e:
-            LOG.warning("refresh home post-icone err: %s", e)
+        """Come _sync_sfondi_library, per le icone dei pulsanti."""
+        # Un cambio di icona si vede subito, anche senza HA.
+        if refresh_ui:
+            self._aggiorna_icone_presto()
+        nomi = self._nomi_file(files)
+        if nomi and self._ha_base_url():
+            self._in_background("icone:" + ",".join(nomi), self._sync_icone_work,
+                                nomi, base_url, refresh_ui)
 
-    def _download_icona(self, url: str, filename: str) -> str | None:
-        """Scarica un file icona da HA in AVATARS_DIR. Stessa logica di
-        _download_sfondo (fallback http<->https, ssl no-verify, 16MB max)."""
-        import urllib.request, ssl
-        os.makedirs(self.AVATARS_DIR, exist_ok=True)
-        dst = os.path.join(self.AVATARS_DIR, filename)
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        urls = [url]
-        if url.startswith("http://"):
-            urls.append("https://" + url[len("http://"):])
-        elif url.startswith("https://"):
-            urls.append("http://" + url[len("https://"):])
-        last_err = None
-        for u in urls:
-            try:
-                req = urllib.request.Request(u, headers={"User-Agent": "videocitofono/1.0"})
-                with urllib.request.urlopen(req, timeout=10, context=ctx) as r:
-                    data = r.read()
-                if len(data) > 16 * 1024 * 1024:
-                    LOG.warning("download icona %s: troppo grande", filename)
-                    return None
-                with open(dst, "wb") as f:
-                    f.write(data)
-                LOG.info("icona scaricata: %s (%d bytes) <- %s", filename, len(data), u)
-                return dst
-            except Exception as e:
-                last_err = e
-                continue
-        if os.path.exists(dst) and os.path.getsize(dst) > 0:
-            LOG.info("download icona %s: HA irraggiungibile, tengo locale", filename)
-            return dst
-        LOG.warning("download icona %s err: %s", filename, last_err)
-        return None
+    def _sync_icone_work(self, nomi: list, base_url: str, refresh_ui: bool) -> None:
+        if self._scarica_libreria(nomi, base_url, self.AVATARS_DIR):
+            self._rimuovi_orfani(
+                self.AVATARS_DIR,
+                set(nomi) | {"default.png"} | set(bundled_icon_filenames())
+                | set(self._icone_da_config()))
+        if refresh_ui:
+            self._aggiorna_icone_presto()
 
     def _retry_ha_assets(self, *_):
-        """Ritenta sfondo/icone se HA era giu al boot (502 / connection refused)."""
-        ha_url = (self.cfg.get("home_assistant", {}) or {}).get("base_url", "").rstrip("/")
-        if not ha_url:
+        """Recupera in background sfondo e icone ancora mancanti."""
+        if self._ha_base_url():
+            self._in_background("mancanti", self._retry_ha_assets_work)
+
+    def _retry_ha_assets_work(self) -> None:
+        richiesti = []
+        sfondo = self._sfondo_attuale()
+        if sfondo:
+            richiesti.append(("/local/vc-sfondi/", self.SFONDI_DIR, sfondo))
+        for fn in self._icone_da_config():
+            richiesti.append(("/local/vc-icone/", self.AVATARS_DIR, fn))
+        mancanti = [r for r in richiesti
+                    if not os.path.exists(os.path.join(r[1], r[2]))]
+        if not mancanti:
             return
-        missing = False
-        sfondo = ((self.cfg.get("ui") or {}).get("sfondo") or "").strip()
-        if sfondo and sfondo != "default":
-            local = os.path.join(self.SFONDI_DIR, os.path.basename(sfondo))
-            if not os.path.exists(local):
-                missing = True
-                self._download_sfondo(ha_url + "/local/vc-sfondi/" + os.path.basename(sfondo),
-                                      os.path.basename(sfondo))
-                if os.path.exists(local):
-                    try:
-                        self._set_sfondo_live(os.path.basename(sfondo))
-                    except Exception as e:
-                        LOG.warning("retry sfondo apply err: %s", e)
-                    missing = False
-        try:
-            needed = []
-            for c in self.cfg.get("campanelli", []) or []:
-                if isinstance(c, dict):
-                    fn = os.path.basename((c.get("icona") or "").strip())
-                    if fn and fn != "default":
-                        needed.append(fn)
-            for fn in (self.cfg.get("access_icons", {}) or {}).values():
-                fn = os.path.basename((fn or "").strip())
-                if fn and fn != "default":
-                    needed.append(fn)
-            for fn in needed:
-                dst = os.path.join(self.AVATARS_DIR, fn)
-                if not os.path.exists(dst):
-                    missing = True
-                    self._download_icona(ha_url + "/local/vc-icone/" + fn, fn)
-        except Exception as e:
-            LOG.warning("retry icone err: %s", e)
+        giu = not self._ha_raggiungibile()
+        for base, cartella, fn in [] if giu else mancanti:
+            esito = self._scarica_da_ha(base + fn, os.path.join(cartella, fn))
+            if esito == "giu":
+                giu = True
+                break
+            if esito == "ok" and cartella == self.SFONDI_DIR:
+                Clock.schedule_once(lambda *_: self._set_sfondo_live(sfondo), 0)
+            elif esito == "ok":
+                self._aggiorna_icone_presto()
+        if not giu:
+            return
         self._ha_asset_retries = int(getattr(self, "_ha_asset_retries", 0)) + 1
-        if missing and self._ha_asset_retries < 6:
+        # Dopo sei prove ci si ferma: al ritorno di HA riparte da
+        # _on_connectivity_mode_change.
+        if self._ha_asset_retries < 6:
             delay = min(20.0 * (2 ** (self._ha_asset_retries - 1)), 120.0)
             Clock.schedule_once(self._retry_ha_assets, delay)
             LOG.info("retry asset HA tra %.0fs (n=%d)", delay, self._ha_asset_retries)
@@ -2724,7 +2691,7 @@ class VideocitofonoApp(App):
             return
         LOG.info("rename_face %s -> %s", old, res)
         # Propaga il rename anche al record PIN se esiste.
-        if isinstance(res, dict) and res.get("ok"):
+        if res:
             try:
                 old_safe = face._sanitize_name(old)
                 new_safe = face._sanitize_name(new)
@@ -2769,8 +2736,8 @@ class VideocitofonoApp(App):
     def _handle_set_face_pin(self, payload: dict) -> None:
         """Imposta o rimuove il PIN associato a un utente registrato per
         il riconoscimento facciale. Payload:
-            {"nome": "Stefania", "pin": "1234"}    -> set/update
-            {"nome": "Stefania", "pin": ""}         -> clear
+            {"nome": "Giulia", "pin": "1234"}    -> set/update
+            {"nome": "Giulia", "pin": ""}         -> clear
         Genere e apre vengono ereditati dal meta.json del volto se
         presenti; se l'utente PIN non esiste viene creato.
         """
@@ -2893,8 +2860,7 @@ class VideocitofonoApp(App):
             users = face.list_users()
             payload = json.dumps({"volti": users})
             # Pub con retain = HA li puo' leggere a freddo
-            self.mqtt._client.publish("videocitofono/volti/library", payload,
-                                      qos=1, retain=True)
+            self.mqtt.publish("videocitofono/volti/library", payload, retain=True)
             LOG.info("volti library pubblicata: %d persone", len(users))
         except Exception as e:
             LOG.warning("publish volti library err: %s", e)
@@ -2948,15 +2914,16 @@ class VideocitofonoApp(App):
             audit(LOG, "nfc_tag", uid=uid, screen=self.sm.current)
         except Exception:
             pass
-        try:
-            if self.sm.current == "nfc":
-                sc = self.sm.get_screen("nfc")
-                handler = getattr(sc, "on_nfc_tag", None)
-                if callable(handler):
+        if self.sm.current == "nfc":
+            handler = getattr(self.sm.get_screen("nfc"), "on_nfc_tag", None)
+            if callable(handler):
+                # Se la schermata sbaglia dopo aver aperto, proseguire qui
+                # vorrebbe dire aprire due volte.
+                try:
                     handler(uid)
-                    return
-        except Exception:
-            pass
+                except Exception as e:
+                    LOG.error("NFC schermata err: %s", e)
+                return
         if not self.nfc_lib:
             return
         rec = self.nfc_lib.find_by_uid(uid)
@@ -2980,6 +2947,12 @@ class VideocitofonoApp(App):
             label=rec.get("label", ""),
         )
         LOG.info("NFC apri scope=%s utente=%s uid=%s", scope, nome, uid)
+        if self.sm.current in ("calling", "conversation"):
+            # Durante una chiamata HA deve sapere che e' finita, altrimenti
+            # continua a squillare in casa.
+            self.mqtt.publish_chiamata("porta_aperta")
+            self._handle_chiamata("porta_aperta")
+            return
         try:
             af = getattr(self, "auto_face", None)
             if af is not None:
@@ -3060,9 +3033,8 @@ class VideocitofonoApp(App):
                     "probe_ok": self.nfc_reader.probe_ok(),
                     "error": self.nfc_reader.last_error(),
                 }
-            self.mqtt._client.publish(
-                "videocitofono/nfc/status",
-                json.dumps(payload), qos=1, retain=True)
+            self.mqtt.publish("videocitofono/nfc/status",
+                              json.dumps(payload), retain=True)
         except Exception as e:
             LOG.debug("publish nfc status err: %s", e)
 
@@ -3082,8 +3054,7 @@ class VideocitofonoApp(App):
                 for uid, rec in tags.items()
             ]
             payload = json.dumps({"items": items})
-            self.mqtt._client.publish("videocitofono/nfc/library",
-                                      payload, qos=1, retain=True)
+            self.mqtt.publish("videocitofono/nfc/library", payload, retain=True)
             LOG.info("nfc library pubblicata: %d tag", len(items))
         except Exception as e:
             LOG.warning("publish nfc library err: %s", e)
@@ -3091,14 +3062,17 @@ class VideocitofonoApp(App):
     def _set_sfondo_live(self, name: str) -> None:
         """Applica live lo sfondo selezionato sullo screensaver."""
         path = ""
+        name = os.path.basename(str(name or "").strip())
         if name and name != "default":
             local = os.path.join(self.SFONDI_DIR, name)
             if not os.path.exists(local):
-                ha_url = (self.cfg.get("home_assistant", {}) or {}).get("base_url", "").rstrip("/")
-                if ha_url:
-                    self._download_sfondo(ha_url + "/local/vc-sfondi/" + name, name)
-            if os.path.exists(local):
-                path = local
+                # Resta lo sfondo di adesso; quello nuovo si applica da solo
+                # appena scaricato.
+                LOG.info("sfondo %s non in locale, lo chiedo a HA", name)
+                self._ha_asset_retries = 0
+                self._retry_ha_assets()
+                return
+            path = local
         if self.sm.has_screen("screensaver"):
             sc = self.sm.get_screen("screensaver")
             def _apply(*_):

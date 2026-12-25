@@ -22,7 +22,7 @@ Se dlib non e' installato, `is_alive()` ritorna sempre True (no-op).
 from __future__ import annotations
 
 import logging
-from typing import Optional, Tuple
+from typing import Optional
 
 import numpy as np
 

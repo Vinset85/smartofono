@@ -32,7 +32,11 @@ sudo chown -R "$APP_USER:$APP_USER" "$APP_ROOT"
 
 echo "--> Copia applicazione"
 # Non sovrascrivere config.yaml gia' personalizzato sul Pi
+# Sfondi e icone scaricati da HA restano: senza HA non si potrebbero riavere.
 rsync -a --delete --exclude='__pycache__' --exclude='data/' \
+    --filter='protect assets/sfondi/***' \
+    --filter='protect assets/avatars/***' \
+    --exclude='config/*.bak' \
     --exclude='config/config.yaml' \
     --exclude='config/config.override.yaml' \
     "$REPO_ROOT/app/" "$APP_ROOT/app/"
@@ -59,28 +63,13 @@ if [ ! -f "$APP_ROOT/app/config/config.yaml" ]; then
     cp "$APP_ROOT/app/config/config.example.yaml" "$APP_ROOT/app/config/config.yaml"
     echo "    Modificare $APP_ROOT/app/config/config.yaml prima dell'avvio."
 fi
-rm -f "$APP_ROOT/app/assets/avatars/icons8-fingerprint-100.png"
-"$APP_ROOT/venv/bin/python3" - <<'PY' || true
-import yaml
-from pathlib import Path
-root = Path("/opt/videocitofono/app/config")
-for name in ("config.yaml", "config.override.yaml"):
-    p = root / name
-    if not p.is_file():
-        continue
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    changed = False
-    if "fingerprint" in data:
-        data.pop("fingerprint", None)
-        changed = True
-    icons = data.get("access_icons")
-    if isinstance(icons, dict) and "fingerprint" in icons:
-        icons.pop("fingerprint", None)
-        changed = True
-    if changed:
-        p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-        print("removed fingerprint from", p)
-PY
+
+echo "--> Permessi: configurazione e anagrafiche leggibili solo da $APP_USER"
+# Contengono token di HA, password MQTT, hash dei PIN, badge e volti.
+mkdir -p "$APP_ROOT/data" "$APP_ROOT/app/data" "$APP_ROOT/backups"
+chmod 700 "$APP_ROOT/data" "$APP_ROOT/app/data" "$APP_ROOT/backups"
+find "$APP_ROOT/app/config" -name 'config*.yaml*' ! -name 'config.example.yaml' \
+    -exec chmod 600 {} +
 
 echo "--> udev rule per controllo backlight da utente non root"
 sudo tee /etc/udev/rules.d/99-backlight.rules >/dev/null <<'EOF'
@@ -176,6 +165,8 @@ echo "--> Script utilità (restore defaults config)"
 sudo mkdir -p "$APP_ROOT/scripts"
 sudo install -m 0755 "$REPO_ROOT/scripts/restore_config_defaults.py" \
     "$APP_ROOT/scripts/restore_config_defaults.py"
+sudo install -m 0755 "$REPO_ROOT/scripts/pregenera_voce.py" \
+    "$APP_ROOT/scripts/pregenera_voce.py"
 sudo chown "$APP_USER:$APP_USER" "$APP_ROOT/scripts/restore_config_defaults.py"
 
 echo "--> Ripristino config di default da config.example.yaml"
@@ -206,18 +197,23 @@ if [[ -f "$REPO_ROOT/scripts/setup-mqtt-auth.sh" ]]; then
       "$APP_ROOT/scripts/setup-mqtt-auth.sh"
 fi
 
+echo "--> Audio: cancellazione d'eco (unita' utente) e microfono per go2rtc"
+install -D -m 0644 "$REPO_ROOT/systemd/videocitofono-mic-volume.service" \
+    "/home/$APP_USER/.config/systemd/user/videocitofono-mic-volume.service"
+XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user daemon-reload || true
+XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user enable \
+    videocitofono-mic-volume.service || true
+sudo install -m 0755 "$REPO_ROOT/scripts/vc-mic-ffmpeg" /usr/local/bin/vc-mic-ffmpeg
+
 echo "--> Installazione service systemd"
 sudo install -m 0644 "$REPO_ROOT/systemd/videocitofono.service" \
     /etc/systemd/system/videocitofono.service
-sudo install -m 0644 "$REPO_ROOT/systemd/videocitofono-nfc-prep.service" \
-    /etc/systemd/system/videocitofono-nfc-prep.service
 sudo install -m 0644 "$REPO_ROOT/systemd/videocitofono-kiosk-guard.service" \
     /etc/systemd/system/videocitofono-kiosk-guard.service
 sudo install -m 0644 "$REPO_ROOT/systemd/videocitofono-kiosk-guard.timer" \
     /etc/systemd/system/videocitofono-kiosk-guard.timer
+sudo rm -f /etc/systemd/system/videocitofono-nfc-prep.service
 sudo systemctl daemon-reload
-# Prep NFC non abilitato di default (evita conflitti con touch USB interno).
-sudo systemctl disable videocitofono-nfc-prep.service 2>/dev/null || true
 sudo systemctl enable videocitofono.service
 sudo systemctl disable videocitofono-kiosk-guard.service 2>/dev/null || true
 sudo systemctl enable --now videocitofono-kiosk-guard.timer
@@ -239,8 +235,7 @@ cat <<EOF
  Variabili LiveKit (editabili in /etc/systemd/system/videocitofono.service):
    VC_LK_TOKEN_URL  -> token issuer (default http://192.168.1.160:8081/token)
    VC_LK_WS_URL     -> signaling   (default ws://192.168.1.160:7880)
-   VC_LK_PUBLISH    -> 1 abilita publish camera+mic LiveKit dal Pi
-                       (default 0 finche' go2rtc-pi tiene il sensore)
+   VC_LK_PUBLISH    -> 1: il Pi pubblica camera e microfono (serve per la chiamata)
 
  Pacchetto Python required (gia' in app/requirements.txt):
    livekit-rtc>=1.1.0

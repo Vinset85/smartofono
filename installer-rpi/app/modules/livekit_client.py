@@ -54,7 +54,7 @@ LOG = logging.getLogger(__name__)
 
 
 # Endpoint del token issuer Python (vedi installer-ha/livekit/token_issuer/).
-# Esposto sul mini-PC HA come container docker-compose, network host.
+# Esposto sul mini-PC HA come contenitore Docker, network host.
 #
 # Il RPi parla in LAN diretta al miniPC HA: niente passaggio da Caddy/TLS
 # (latenza inutile, e cert /ssl/ ha CN=casa-esempio.duckdns.org che non
@@ -168,7 +168,6 @@ class LiveKitSubscribeClient:
         self._mic_proc: Any = None       # subprocess.Popen di arecord
         self._mic_task: Any = None       # asyncio.Task del feed audio
         self._cam_obj: Any = None        # legacy: Picamera2 dedicato (non piu' usato)
-        self._cam_sess: Any = None       # PicamSession singleton condiviso
         self._cam_task: Any = None       # asyncio.Task del feed video
         self._audio_source: Any = None   # rtc.AudioSource
         self._video_source: Any = None   # rtc.VideoSource
@@ -252,9 +251,18 @@ class LiveKitSubscribeClient:
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(self._main())
+        except asyncio.CancelledError:
+            pass  # stop() durante l'attesa fra due tentativi: normale
         except Exception as e:
             LOG.error("livekit aio loop terminated: %s", e, exc_info=True)
         finally:
+            try:
+                # Lascia finire _cleanup, avviato da stop() su questo loop.
+                resto = asyncio.all_tasks(loop)
+                if resto:
+                    loop.run_until_complete(asyncio.wait(resto, timeout=2.0))
+            except Exception as e:
+                LOG.debug("livekit chiusura: %s", e)
             try:
                 loop.close()
             except Exception:
@@ -649,7 +657,8 @@ class LiveKitSubscribeClient:
     def _yuv420_to_rgb(arr: Any, width: int, height: int, max_width: int = 720) -> Any:
         import cv2
         yuv = arr.reshape((height * 3 // 2, width))
-        rgb = cv2.cvtColor(yuv, cv2.COLOR_YUV420p2RGB)
+        # Picamera2 "YUV420" e' I420; COLOR_YUV420p2RGB e' YV12 e scambia U/V.
+        rgb = cv2.cvtColor(yuv, cv2.COLOR_YUV2RGB_I420)
         if width > max_width:
             nh = int(height * max_width / width)
             rgb = cv2.resize(rgb, (max_width, nh), interpolation=cv2.INTER_AREA)
@@ -714,7 +723,6 @@ class LiveKitSubscribeClient:
             sess.hold("call")
         except Exception:
             pass
-        self._cam_sess = sess
         LOG.info("cam capture loop avviato via PicamSession (%dx%d@%dfps YUV420)",
                  self._pub_w, self._pub_h, self._pub_fps)
         period = 1.0 / max(self._pub_fps, 1)
@@ -723,6 +731,7 @@ class LiveKitSubscribeClient:
         n_err = 0
         last_log = time.monotonic()
         last_face_feed = 0.0
+        last_jpeg = 0.0
         face_feed_interval = 0.45
         try:
             while not self._stop_event.is_set():
@@ -756,6 +765,15 @@ class LiveKitSubscribeClient:
                     self._video_source.capture_frame(frame)
                     n_sent += 1
                     now_mono = time.monotonic()
+                    if now_mono - last_jpeg >= 0.066:
+                        last_jpeg = now_mono
+                        try:
+                            from modules import tv_frame
+                            await loop.run_in_executor(
+                                None, tv_frame.publish_array,
+                                arr, self._pub_w, self._pub_h)
+                        except Exception:
+                            pass
                     if (self._on_camera_frame is not None
                             and now_mono - last_face_feed >= face_feed_interval):
                         last_face_feed = now_mono
@@ -785,10 +803,14 @@ class LiveKitSubscribeClient:
         # solo ciclo open/close gestito centralmente. Chiudere qui creerebbe
         # di nuovo il conflitto di possesso con motion.
         try:
+            from modules import tv_frame
+            tv_frame.clear()
+        except Exception:
+            pass
+        try:
             sess.unhold("call")
         except Exception:
             pass
-        self._cam_sess = None
         LOG.info("cam capture loop terminato (PicamSession resta gestito da main)")
 
     def _fetch_token(self) -> tuple[str, str]:

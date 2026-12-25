@@ -26,7 +26,7 @@ import os
 import shutil
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -261,7 +261,6 @@ class ArcFaceEngine:
             return result
         nome = result["nome"]
         meta = self.get_user_meta(nome)
-        best_sim = float(np.max(sims[np.array(self._labels) == nome]))
         return {
             "match": True,
             "nome": nome,
@@ -278,9 +277,6 @@ class ArcFaceEngine:
 
     def _user_dir(self, nome: str) -> str:
         return os.path.join(self.storage_dir, _safe_name(nome))
-
-    def _meta_path(self, nome: str) -> str:
-        return os.path.join(self._user_dir(nome), _META_FN)
 
     def _load_meta(self, user_dir: str) -> Dict[str, Any]:
         p = os.path.join(user_dir, _META_FN)

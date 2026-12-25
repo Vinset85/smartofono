@@ -9,7 +9,7 @@ che lo stesso utente non senta sempre la stessa frase.
 
 Uso:
     from modules.greetings import build_greeting
-    saluto = build_greeting("Stefania", "F")
+    saluto = build_greeting("Giulia", "F")
 """
 from __future__ import annotations
 

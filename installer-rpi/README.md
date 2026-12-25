@@ -18,38 +18,29 @@ Applicazione GUI Kivy per il pannello esterno del videocitofono. Gestisce:
 ```
 installer-rpi/
 ├── app/
-│   ├── main.py                       # entry point Kivy
-│   ├── videocitofono.kv              # styling tutte le schermate
-│   ├── requirements.txt
-│   ├── config/
-│   │   └── config.example.yaml       # copiare in config.yaml
+│   ├── main.py                 # punto d'ingresso: stato, eventi, comandi MQTT
+│   ├── videocitofono.kv        # aspetto di tutte le schermate
+│   ├── config/                 # config.example.yaml, da copiare in config.yaml
+│   ├── screens/                # home, chiamata, conversazione, PIN, volto, NFC, admin
 │   ├── modules/
-│   │   ├── config.py                 # caricamento YAML
-│   │   ├── mqtt_client.py            # paho-mqtt publisher
-│   │   ├── livekit_client.py         # sessione WebRTC verso HA
-│   │   ├── audio_backchannel.py      # talkback + AEC
-│   │   ├── cmd_auth.py               # token sui comandi MQTT
-│   │   ├── ha_client.py              # REST -> Home Assistant
-│   │   ├── pin_manager.py            # bcrypt + lockout
-│   │   ├── face_recognition_stub.py  # recognizer dlib (il nome e' storico)
-│   │   ├── face_arcface.py           # recognizer ArcFace, quello in uso
-│   │   └── camera.py                 # picamera2 (preferito) / opencv
-│   ├── screens/
-│   │   ├── home.py
-│   │   ├── calling.py
-│   │   ├── pin.py
-│   │   ├── face.py
-│   │   └── placeholders.py           # result, screensaver
-│   └── assets/                       # icone, avatar, placeholder camera
-├── tests/
-│   └── test_smoke.py                 # auth, PIN ospite, face, backup
-├── systemd/
-│   └── videocitofono.service         # autostart su graphical.target
-├── scripts/
-│   ├── install.sh                    # installer one-shot su Pi
-│   ├── deploy.sh                     # rsync + install + riavvio da Mac
-│   └── merge_nfc_config.py           # merge sezione nfc sul Pi (solo se assente)
-└── README.md
+│   │   ├── door_gpio.py        # impulso locale su GPIO12/13
+│   │   ├── pin_manager.py      # PIN con bcrypt e blocco; guest_pin.py per gli ospiti
+│   │   ├── nfc_reader.py       # PN532, con ripristino automatico del lettore
+│   │   ├── face_engine.py      # volto: face_arcface.py, o dlib in alternativa
+│   │   ├── livekit_client.py   # videochiamata
+│   │   ├── mqtt_client.py      # eventi e comandi; cmd_auth.py verifica il token
+│   │   ├── connectivity.py     # capisce se Home Assistant c'e' o no
+│   │   ├── atomico.py          # scritture che resistono a un distacco di corrente
+│   │   └── health.py           # telemetria e stato dei sottosistemi
+│   └── assets/                 # icone, sfondi, suoni
+├── tests/                      # girano anche senza Raspberry, solo stdlib
+├── config/                     # go2rtc e Mosquitto
+├── systemd/                    # servizio, guardiano del kiosk, volume microfono
+└── scripts/
+    ├── deploy.sh               # dal Mac: copia, installa, riavvia
+    ├── install.sh              # sul Pi: pacchetti, venv, servizi, permessi
+    ├── restore-backup.sh       # ripristina un backup giornaliero
+    └── diagnose_nfc.sh, face_diag.py   # diagnosi a mano
 ```
 
 ## Installazione su RPi5
@@ -70,8 +61,8 @@ Lo script sincronizza la cartella, esegue `install.sh` (venv, pip, copia in `/op
 ### Installazione manuale sul Pi
 
 ```bash
-rsync -avz installer-rpi/ vinset@192.168.1.52:/home/vinset/videocitofono-installer/
-ssh vinset@192.168.1.52
+rsync -avz installer-rpi/ vinset@192.168.1.185:/home/vinset/videocitofono-installer/
+ssh vinset@192.168.1.185
 cd /home/vinset/videocitofono-installer
 ./scripts/install.sh
 ```
@@ -216,4 +207,4 @@ Dopo un distacco/riattacco PoE, lasciare l'impianto 48 h e verificare: servizio 
 - **Font emoji**: i pulsanti usano emoji unicode (🔔, ⌫, ✓, ✗). Servono `fonts-noto-color-emoji` (installati dal `install.sh`).
 - **Cursore mouse**: nascosto con `Window.show_cursor=False` se `ui.cursor=false`.
 - **Risoluzione**: schermo 5.5" tipico 1280×720 o 1920×1080. Ricalibrare `dp` se necessario tramite `Config.set('graphics', 'density', ...)`.
-- **Camera live HA dashboard**: rimane gestita da `go2rtc` (stream `pi5cam_h264`). La `CameraPreview` di questa app è solo per preview UI locale (chiamata + face).
+- **Anteprima dal vivo nella dashboard**: la dà `go2rtc` (stream `pi5cam_h264`), acceso solo mentre qualcuno guarda. La chiamata passa invece da LiveKit.

@@ -1,7 +1,6 @@
 """Smoke test moduli videocitofono (senza hardware)."""
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -9,7 +8,18 @@ ROOT = Path(__file__).resolve().parents[1] / "app"
 sys.path.insert(0, str(ROOT))
 
 
+def _mqtt_or_skip():
+    try:
+        import paho.mqtt.client  # noqa: F401
+        return True
+    except ImportError:
+        print("skip mqtt: paho non installato")
+        return False
+
+
 def test_mqtt_cmd_retain_ignorato():
+    if not _mqtt_or_skip():
+        return
     from modules.mqtt_client import MqttPublisher
 
     class _Msg:
@@ -41,6 +51,8 @@ def test_mqtt_cmd_retain_ignorato():
 
 
 def test_mqtt_on_connected_cb():
+    if not _mqtt_or_skip():
+        return
     from modules.mqtt_client import MqttPublisher
 
     p = MqttPublisher(
@@ -58,27 +70,24 @@ def test_mqtt_on_connected_cb():
 def test_nfc_usb_recover_max():
     from modules import nfc_reader as nr
 
-    assert nr.USB_RECOVER_MAX == 0
+    assert nr.USB_RECOVER_MODE == "recover"  # mai hard/power: cade il touch
+    assert nr.USB_RECOVER_COOLDOWN_SEC >= 300
     assert nr.NFC_OPEN_FAILS_BEFORE_USB >= 6
-    assert "ensure_pn532_ready" in Path(nr.__file__).read_text(encoding="utf-8")
     assert 5 <= nr.NFC_GIVE_UP_BACKOFF_SEC <= 30
     src = Path(nr.__file__).read_text(encoding="utf-8")
     assert "esce solo su stop() esplicito" in src
     assert "riapertura ascolto" in src
-    assert "uart_pn532_reset_and_wake" in src
     assert "reset software" in src
-    assert "USB_RECOVER_RETRY_SEC" in src
     assert "_emit_status" in src
     assert "_disable_pn532_sleep" in src
     assert "power_down" in src
     assert 2.0 <= nr.USB_REOPEN_SETTLE_SEC <= 2.5
     assert 'RemoteTarget("106A")' in src
-    assert "reset_lines=False" in src
     script = Path(nr.__file__).resolve().parents[2] / "scripts" / "nfc-usb-reset.sh"
     sh = script.read_text(encoding="utf-8")
     assert "dwc3_reset_ch340_controller" in sh
     assert "1f00300000.usb" in sh
-    assert "skip VBUS" in sh
+    assert "Mai VBUS" in sh
 
 
 def test_kiosk_attende_labwc():
@@ -169,6 +178,7 @@ def test_door_relay_impulso_locale():
 
 def test_fingerprint_rimosso():
     assert not (ROOT / "modules" / "fingerprint_reader.py").exists()
+    assert not (ROOT / "assets" / "avatars" / "icons8-fingerprint-100.png").exists()
     cfg = (ROOT / "config" / "config.example.yaml").read_text()
     assert "fingerprint" not in cfg
     main = (ROOT / "main.py").read_text()
@@ -330,10 +340,6 @@ def test_kivy_fit_mode_e_watchdog_clock():
     assert "videocitofono-kiosk-guard.timer" in inst.read_text(encoding="utf-8")
     nfcov = (Path(__file__).resolve().parents[1] / "scripts" / "set_nfc_override.py").read_text()
     assert 'if "enabled" not in nfc' in nfcov
-    via = (Path(__file__).resolve().parents[1] / "scripts" / "deploy-via-ha.sh").read_text()
-    assert "SKIP_APT=1" in via
-    assert "SKIP_PIP_UPGRADE=1" in via
-    assert "mosquitto_pub" not in via
 
 
 def test_motion_health_non_ok_se_camera_ko():

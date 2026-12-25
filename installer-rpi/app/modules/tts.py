@@ -28,6 +28,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 
 LOG = logging.getLogger(__name__)
 
@@ -42,6 +43,11 @@ EDGE_CACHE_DIR = "/opt/videocitofono/data/tts-cache"
 # Il DAC della voiceHAT accetta solo 48 kHz: si consegna gia' in quel formato
 # per non far ricampionare al volo la catena audio.
 OUT_RATE = 48000
+# Senza internet la richiesta puo' restare appesa a lungo: chi e' alla porta
+# aspetta al massimo questo, poi parla Piper. Dopo un fallimento si va diretti
+# su Piper per un po', senza ripetere l'attesa a ogni saluto.
+EDGE_ATTESA_SEC = 4.0
+EDGE_PAUSA_SEC = 120.0
 # Il parlato viene compresso e portato a fondo scala: l'amplificatore della
 # voiceHAT ha guadagno fisso e senza questo il saluto resta troppo basso per
 # essere sentito da chi sta fuori.
@@ -133,6 +139,8 @@ class Tts:
         # controllo chi sta dall'altra parte sentirebbe l'eco del saluto.
         self._in_call = in_call if callable(in_call) else (lambda: False)
         self._sink = None  # risolto alla prima riproduzione
+        self._edge_pausa_fino = 0.0
+        self._edge_in_corso: set = set()
 
         engine = (engine or "auto").lower().strip()
         edge_ok = _edge_available()
@@ -249,9 +257,29 @@ class Tts:
         """Riproduce la frase con la voce neurale. False se non ci riesce."""
         wav = self.percorso_cache(text)
         if not os.path.isfile(wav):
-            if not self.prepara(text):
+            if not self._prepara_con_limite(text, wav):
                 return False
         return self._riproduci(wav)
+
+    def _prepara_con_limite(self, text: str, wav: str) -> bool:
+        if time.monotonic() < self._edge_pausa_fino or wav in self._edge_in_corso:
+            return False
+        esito = []
+        self._edge_in_corso.add(wav)
+
+        def _lavora() -> None:
+            try:
+                esito.append(self.prepara(text))
+            finally:
+                self._edge_in_corso.discard(wav)
+
+        th = threading.Thread(target=_lavora, daemon=True, name="tts-edge")
+        th.start()
+        th.join(EDGE_ATTESA_SEC)
+        if esito and esito[0]:
+            return True
+        self._edge_pausa_fino = time.monotonic() + EDGE_PAUSA_SEC
+        return False
 
     def prepara(self, text: str) -> bool:
         """Sintetizza e mette in cache una frase, senza riprodurla.

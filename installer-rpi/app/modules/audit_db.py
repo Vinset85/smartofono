@@ -32,7 +32,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 
 
 LOG = logging.getLogger(__name__)
@@ -111,50 +111,6 @@ class AuditDB:
             LOG.warning("audit add_event err: %s", e)
             return 0
 
-    def recent_events(self, limit: int = 50,
-                      kinds: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-        try:
-            q = ("SELECT id,ts,kind,method,user,scope,success,meta "
-                 "FROM events")
-            args: Tuple[Any, ...] = ()
-            if kinds:
-                q += " WHERE kind IN (" + ",".join(["?"] * len(kinds)) + ")"
-                args = tuple(kinds)
-            q += " ORDER BY id DESC LIMIT ?"
-            args = args + (int(limit),)
-            with self._cursor() as cur:
-                cur.execute(q, args)
-                rows = cur.fetchall()
-            out: List[Dict[str, Any]] = []
-            for r in rows:
-                out.append({
-                    "id": r[0], "ts": r[1], "kind": r[2], "method": r[3],
-                    "user": r[4], "scope": r[5],
-                    "success": bool(r[6]),
-                    "meta": (json.loads(r[7]) if r[7] else None),
-                })
-            return out
-        except Exception as e:
-            LOG.warning("audit recent_events err: %s", e)
-            return []
-
-    def hourly_open_stats(self, days: int = 30) -> List[Tuple[int, int]]:
-        """Ritorna lista (hour 0-23, count) sugli ultimi `days` giorni."""
-        since = int(time.time() - days * 86400)
-        try:
-            with self._cursor() as cur:
-                cur.execute(
-                    "SELECT strftime('%H', ts, 'unixepoch', 'localtime') AS h, "
-                    "COUNT(*) FROM events "
-                    "WHERE kind='open' AND success=1 AND ts >= ? GROUP BY h",
-                    (since,),
-                )
-                rows = cur.fetchall()
-            return [(int(r[0]), int(r[1])) for r in rows]
-        except Exception as e:
-            LOG.warning("hourly stats err: %s", e)
-            return []
-
     # ---- Unknowns -------------------------------------------------------
 
     def upsert_unknown(self, face_id: str,
@@ -185,34 +141,6 @@ class AuditDB:
         except Exception as e:
             LOG.warning("upsert_unknown err: %s", e)
             return 0, False
-
-    def list_unknowns(self, min_count: int = 1,
-                      limit: int = 50) -> List[Dict[str, Any]]:
-        try:
-            with self._cursor() as cur:
-                cur.execute(
-                    "SELECT face_id,first_seen,last_seen,count,thumb_path "
-                    "FROM unknowns WHERE count >= ? "
-                    "ORDER BY count DESC, last_seen DESC LIMIT ?",
-                    (int(min_count), int(limit)),
-                )
-                rows = cur.fetchall()
-            return [{
-                "face_id": r[0], "first_seen": r[1], "last_seen": r[2],
-                "count": r[3], "thumb_path": r[4],
-            } for r in rows]
-        except Exception as e:
-            LOG.warning("list_unknowns err: %s", e)
-            return []
-
-    def remove_unknown(self, face_id: str) -> bool:
-        try:
-            with self._cursor() as cur:
-                cur.execute("DELETE FROM unknowns WHERE face_id=?", (face_id,))
-                return cur.rowcount > 0
-        except Exception as e:
-            LOG.warning("remove_unknown err: %s", e)
-            return False
 
     def close(self) -> None:
         try:

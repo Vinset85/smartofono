@@ -10,12 +10,11 @@ import logging
 import shutil
 import subprocess
 import threading
-import time
 from typing import Any, Callable, Dict, Optional
 
-LOG = logging.getLogger(__name__)
+from modules.door_gpio import apri_gpiochip
 
-_CHIP_CANDIDATES = (4, 0)
+LOG = logging.getLogger(__name__)
 
 
 class ReedSwitch:
@@ -58,20 +57,18 @@ class ReedSwitch:
     def _init_backend(self) -> None:
         try:
             import lgpio  # type: ignore
-            for chip in _CHIP_CANDIDATES:
+            trovato = apri_gpiochip(lgpio)
+            if trovato:
+                h, chip = trovato
                 try:
-                    h = lgpio.gpiochip_open(chip)
-                    try:
-                        lgpio.gpio_claim_input(h, self.gpio, lgpio.SET_PULL_UP)
-                    except Exception:
-                        lgpio.gpio_claim_input(h, self.gpio)
-                    self._lgpio = lgpio
-                    self._handle = h
-                    self._backend = f"lgpio:{chip}"
-                    LOG.info("Reed GPIO%s backend %s", self.gpio, self._backend)
-                    return
+                    lgpio.gpio_claim_input(h, self.gpio, lgpio.SET_PULL_UP)
                 except Exception:
-                    continue
+                    lgpio.gpio_claim_input(h, self.gpio)
+                self._lgpio = lgpio
+                self._handle = h
+                self._backend = f"lgpio:{chip}"
+                LOG.info("Reed GPIO%s backend %s", self.gpio, self._backend)
+                return
         except Exception:
             pass
         if shutil.which("pinctrl"):

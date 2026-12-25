@@ -72,13 +72,6 @@ class AudioBackchannel:
         self._mic_source = cfg.get("mic_source", "ec_source")
         self._mic_vol_idle = int(cfg.get("mic_volume_idle_pct", 140))
         self._mic_vol_ducked = int(cfg.get("mic_volume_ducked_pct", 25))
-        # In modalita' WebRTC il publisher invia frame Opus IN CONTINUO
-        # (anche durante silenzio): se duckassimo come per MQTT (25%),
-        # il mic resterebbe attenuato per TUTTA la chiamata, peggiorando
-        # l'uplink RPi->HA. La latenza WebRTC <80ms permette all'AEC
-        # PulseAudio (webrtc backend) di cancellare il loop senza bisogno
-        # del duck aggressivo. Default 100% = nessun duck in WebRTC.
-        self._mic_vol_ducked_webrtc = int(cfg.get("mic_volume_ducked_webrtc_pct", 100))
         self._has_pactl = shutil.which("pactl") is not None
         self._mic_ducked = False
         self._webrtc_active = False

@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
-from pathlib import Path
 
 from kivy.clock import Clock
 from kivy.metrics import dp
@@ -183,8 +181,8 @@ class NfcScreen(BgScreen):
         saluto = build_greeting(nome_h, genere) if nome_h else ""
         try:
             result = self.manager.get_screen("result")
-            titolo = "Porta aperta" if scope == "porta" else "Cancello aperto"
-            image = "assets/door_open.png" if scope == "porta" else ""
+            titolo = "Cancello aperto" if scope == "cancello" else "Porta aperta"
+            image = "" if scope == "cancello" else "assets/door_open.png"
             result.mostra_risultato(
                 success=True,
                 titolo=titolo,
@@ -206,7 +204,7 @@ class NfcScreen(BgScreen):
                 ctx.sound.play("success")
         except Exception:
             pass
-        LOG.info("NFC UI ok scope=%s rest_ok=%s utente=%s", scope, rest_ok, nome)
+        LOG.info("NFC UI ok scope=%s utente=%s", scope, nome)
 
     def go_home(self) -> None:
         self.app_ctx.activity_touch()

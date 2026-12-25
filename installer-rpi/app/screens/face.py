@@ -17,14 +17,14 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
-from typing import Optional
-
 import math
+import time
+from collections import Counter, deque
+from typing import Optional
 
 from kivy.animation import Animation
 from kivy.clock import Clock
-from kivy.graphics import Color, Ellipse, Line
+from kivy.graphics import Color, Line
 from kivy.graphics.texture import Texture
 from kivy.properties import BooleanProperty, NumericProperty, StringProperty
 from kivy.uix.widget import Widget
@@ -51,7 +51,6 @@ class FaceMeshOverlay(Widget):
     """
 
     phase = NumericProperty(0.0)  # 0 = top, 1 = bottom
-    sweep = NumericProperty(0.0)  # legacy, non usato
     scanning = BooleanProperty(False)
     face_detected = BooleanProperty(False)
 
@@ -108,8 +107,6 @@ class FaceScreen(BgScreen):
     stato = StringProperty("Inquadra il volto")
     # phase: 0..1 ciclico, ~1.6s. Pilota l'espansione degli anelli concentrici.
     phase = NumericProperty(0.0)
-    # sweep: 0..1 ciclico, ~2.0s. Pilota la rotazione 360 della linea radar.
-    sweep = NumericProperty(0.0)
     scanning = BooleanProperty(False)
     face_detected = BooleanProperty(False)
     # True quando il primo frame live e' stato blittato: prima di allora
@@ -121,13 +118,10 @@ class FaceScreen(BgScreen):
         super().__init__(bg_source=bg_source, **kw)
         self.app_ctx = app_ctx
         self._t0 = 0.0
-        self._matches = 0
-        self._last_match_name: Optional[str] = None
         self._preview_ev = None
         self._scan_ev = None
         self._timeout_ev = None
         self._phase_anim: Optional[Animation] = None
-        self._sweep_anim: Optional[Animation] = None
         # Camera capture in thread proprio (snapshot piu' recente esposto)
         self._cap_thread: Optional[threading.Thread] = None
         self._cap_stop: Optional[threading.Event] = None
@@ -135,7 +129,6 @@ class FaceScreen(BgScreen):
         self._latest_frame = None  # numpy BGR
         self._submitting = False
         # Multi-frame voting: deque degli ultimi N risultati (nome | None).
-        from collections import deque
         cfg = (self.app_ctx.config.get("face_recognition", {}) or {})
         self._vote_window = int(cfg.get("vote_window", 5))
         self._vote_required = int(cfg.get("vote_required", 3))
@@ -181,8 +174,6 @@ class FaceScreen(BgScreen):
         self.face_detected = False
         self._prepare_startup_overlay()
         self._t0 = time.time()
-        self._matches = 0
-        self._last_match_name = None
         self._submitting = False
         self._latest_frame = None
         self._votes.clear()
@@ -444,7 +435,6 @@ class FaceScreen(BgScreen):
         # La linea arancione scende lentamente dall'alto verso il basso e
         # poi risale, ripetendo continuamente.
         self.phase = 0.0
-        self.sweep = 0.0
         anim = (
             Animation(phase=1.0, duration=3.5, t="in_out_sine")
             + Animation(phase=0.0, duration=3.5, t="in_out_sine")
@@ -452,17 +442,11 @@ class FaceScreen(BgScreen):
         anim.repeat = True
         self._phase_anim = anim
         self._phase_anim.start(self)
-        self._sweep_anim = None
 
     def _stop_scan_animation(self) -> None:
-        for anim_attr in ("_phase_anim", "_sweep_anim"):
-            try:
-                a = getattr(self, anim_attr, None)
-                if a is not None:
-                    a.cancel(self)
-            except Exception:
-                pass
-            setattr(self, anim_attr, None)
+        if self._phase_anim is not None:
+            self._phase_anim.cancel(self)
+            self._phase_anim = None
         self.scanning = False
 
     # --------------------------- recognition -------------------------------
@@ -550,18 +534,9 @@ class FaceScreen(BgScreen):
             else:
                 self._consec_unknown = 0
 
-        # Conteggi voto piu' frequente
         if is_match:
-            from collections import Counter
-            c = Counter(v for v in self._votes if v)
-            if c:
-                top_name, top_count = c.most_common(1)[0]
-            else:
-                top_name, top_count = None, 0
-        else:
-            top_name, top_count = None, 0
-
-        if is_match:
+            conteggi = Counter(v for v in self._votes if v).most_common(2)
+            top_count = conteggi[0][1] if conteggi else 0
             nome = match.get("nome", "?")
             self.face_detected = True
             self.stato = f"Identificato {nome.replace('_',' ')}"
@@ -573,9 +548,8 @@ class FaceScreen(BgScreen):
                 pass
             # Soglia voto + liveness + dominanza sul secondo candidato
             if top_count >= self._vote_required:
-                if self._vote_min_lead > 0 and len(c) > 1:
-                    second_count = c.most_common(2)[1][1]
-                    if top_count - second_count < self._vote_min_lead:
+                if self._vote_min_lead > 0 and len(conteggi) > 1:
+                    if top_count - conteggi[1][1] < self._vote_min_lead:
                         self.stato = "Conferma identità…"
                         return
                 target = self._last_match or match

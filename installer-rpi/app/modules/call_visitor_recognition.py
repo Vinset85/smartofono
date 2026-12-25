@@ -41,7 +41,6 @@ class CallVisitorRecognizer:
         self._vote_window = int(cfg.get("vote_window", 5))
         self._vote_required = int(cfg.get("vote_required", 3))
         self._camera_rotation = int(cfg.get("camera_rotation", 0))
-        self._match_threshold = float(cfg.get("match_threshold", 0.0))
         self._lock = threading.Lock()
         self._scan_busy = False
         self._scan_count = 0

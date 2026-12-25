@@ -24,10 +24,16 @@ import logging
 import threading
 import time
 from collections import Counter, deque
-from typing import Any, Callable, Optional
+from typing import Optional
 
 
 LOG = logging.getLogger(__name__)
+
+
+def _frame_rgb(sess):
+    """Picamera2 "RGB888" consegna i canali in ordine BGR; il motore vuole RGB."""
+    bgr = sess.capture("face")
+    return None if bgr is None else bgr[..., ::-1].copy()
 
 
 class AutoFaceScanner:
@@ -131,7 +137,7 @@ class AutoFaceScanner:
         n_detected = 0
         try:
             while time.time() < deadline:
-                rgb = sess.capture("face")
+                rgb = _frame_rgb(sess)
                 if rgb is None:
                     n_none += 1
                     time.sleep(1.0 / max(1.0, self.scan_hz))
@@ -273,7 +279,7 @@ class AutoFaceScanner:
         ultimo_controllo = time.time()
         persi = 0
         while time.time() < fine:
-            rgb = sess.capture("face")
+            rgb = _frame_rgb(sess)
             if rgb is None:
                 time.sleep(0.05)
                 continue
@@ -345,8 +351,8 @@ class AutoFaceScanner:
             saluto = (f"Bentornato {nome_h}" if nome_h else "")
         try:
             result = sm.get_screen("result")
-            titolo = "Porta aperta" if scope == "porta" else "Cancello aperto"
-            image = "assets/door_open.png" if scope == "porta" else ""
+            titolo = "Cancello aperto" if scope == "cancello" else "Porta aperta"
+            image = "" if scope == "cancello" else "assets/door_open.png"
             result.mostra_risultato(success=True, titolo=titolo,
                                     dettaglio=saluto, image_source=image)
             sm.current = "result"

@@ -20,13 +20,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import json
 import logging
 import os
 import threading
 import time
-from typing import Any, Optional
+from typing import Optional
 
 import numpy as np
 

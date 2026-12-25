@@ -5,7 +5,6 @@ Usa picamera2 se disponibile (RPi camera native), altrimenti OpenCV come fallbac
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 LOG = logging.getLogger(__name__)
 
@@ -58,7 +57,6 @@ class CameraPreview:
             try:
                 arr = self._picam.capture_array()
                 # picamera2 restituisce RGB; convertiamo a BGR
-                import numpy as np
                 return arr[:, :, ::-1].copy()
             except Exception as e:
                 LOG.error("picamera2 capture error: %s", e)
