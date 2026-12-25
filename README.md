@@ -170,7 +170,7 @@ adattate:
 
 - **gli indirizzi di rete**. Gli script usano `${VAR:-default}` e i default
   sono della rete di sviluppo: si passano da variabile d'ambiente, per esempio
-  `HA_HOST=192.168.0.10 ./install.sh`;
+  `HA_HOST=192.168.0.10 ./deploy.sh`;
 - **i segreti**. Non ce n'è nessuno nel repository: `secrets.yaml.example`
   elenca le chiavi da generare, e i segreti di LiveKit si fanno con
   `openssl rand -hex 32`.
