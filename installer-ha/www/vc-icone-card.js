@@ -267,7 +267,6 @@ class VcIconeCard extends HTMLElement {
     const grid = this.shadowRoot.getElementById('grid');
     if (!grid) return;
     const opts = this._lastOptions || ['default'];
-    const targets = this._config.targets;
     const cur = (this._lastStates && this._lastStates[this._activeTarget]) || 'default';
     if (!opts.length) {
       grid.innerHTML = '<div class="empty">Nessuna icona caricata.</div>';

@@ -105,7 +105,6 @@
             }
             header_up Host {http.reverse_proxy.upstream.hostport}
             header_up X-Forwarded-For {client_ip}
-            header_up X-Forwarded-Proto {scheme}
         }
     }
 
@@ -132,23 +131,25 @@
         reverse_proxy localhost:8081 {
             header_up Host {http.reverse_proxy.upstream.hostport}
             header_up X-Forwarded-For {client_ip}
-            header_up X-Forwarded-Proto {scheme}
         }
     }
 
     # ---- go2rtc MSE (video+audio in Lovelace, senza WebRTC/ICE) ----------
     # stream.mp4 e' fMP4: il browser lo mette in un <video>, niente ICE.
     # Upstream = go2rtc sul Pi (rpicam-vid + mic).
-    # Esposto solo a sessioni HA (cookie) o LAN.
-    @go2rtc_mse_deny {
-        path /go2rtc/api/stream.mp4
-        not header Cookie *session*
-        not remote_ip 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12 127.0.0.1
-    }
-    handle @go2rtc_mse_deny {
-        respond "unauthorized" 401
-    }
+    #
+    # Accesso: solo con una firma di Home Assistant. Un <video> non puo'
+    # mandare l'header Authorization, quindi la card si fa firmare /api/ con
+    # auth/sign_path e passa il risultato in ?authSig=. Qui la firma viene
+    # fatta verificare a HA: se non risponde 2xx, la richiesta finisce li'.
+    # Vale anche in LAN. (Prima bastava un cookie che contenesse "session".)
     handle /go2rtc/api/stream.mp4 {
+        forward_auth https://localhost:8123 {
+            uri /api/?authSig={query.authSig}
+            transport http {
+                tls_insecure_skip_verify
+            }
+        }
         uri strip_prefix /go2rtc
         reverse_proxy 192.168.1.185:1984 {
             header_up Host {http.reverse_proxy.upstream.hostport}
@@ -181,7 +182,6 @@
             }
             header_up Host {host}
             header_up X-Forwarded-For {client_ip}
-            header_up X-Forwarded-Proto {scheme}
         }
     }
 }

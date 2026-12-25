@@ -13,7 +13,6 @@ La lista viene esposta come `sensor.videocitofono_guest_pins` con
 import json
 
 LIST_SENSOR = "sensor.videocitofono_guest_pins"
-CMD_TOPIC = "videocitofono/cmd"
 
 
 @service

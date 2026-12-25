@@ -1,30 +1,3 @@
-- id: '1743629615182'
-  alias: Cancelli backhome
-  description: ''
-  triggers:
-  - trigger: zone
-    entity_id: person.mario_rossi
-    zone: zone.home
-    event: enter
-  conditions: []
-  actions:
-  - sequence:
-    - action: switch.toggle
-      metadata: {}
-      data: {}
-      target:
-        entity_id: switch.sonoff_10023adcda_4
-    - delay:
-        hours: 0
-        minutes: 0
-        seconds: 20
-        milliseconds: 0
-    - action: switch.toggle
-      metadata: {}
-      data: {}
-      target:
-        entity_id: switch.sonoff_10023adcda_3
-  mode: single
 - id: '1756919241383'
   alias: Chiamata videocitofono
   description: >-
@@ -47,7 +20,10 @@
     # Derivato da now_ts (non da una seconda chiamata a now()): con due
     # strftime separati, una chiamata a cavallo del secondo produceva un nome
     # file diverso da quello scritto nel registro -> video "mancante".
-    video_file: "{{ now_ts }}.mp4"
+    #
+    # La coda casuale serve perche' /local/ si legge senza login: con il solo
+    # orario il nome del filmato si potrebbe indovinare.
+    video_file: "{{ now_ts }}-{{ range(10000, 100000) | random }}{{ range(10000, 100000) | random }}{{ range(10000, 100000) | random }}.mp4"
     video_path: "/config/www/videocitofono/{{ video_file }}"
     # Estrai campanello DIRETTAMENTE dal payload del trigger MQTT.
     # Leggere states('sensor.videocitofono_ultimo_campanello') causava
@@ -60,8 +36,10 @@
   - parallel:
     # ARCHITETTURA POST-EDGE-LIVEKIT (2026-04-26): sostituito
     # browser_mod.popup + custom:webrtc-camera + vc-kick + warmup
-    # con UNA SOLA azione browser_mod.navigate alla view dedicata
-    # /lovelace/conversazione. La view contiene una sola card
+    # con UNA SOLA azione che apre la view dedicata
+    # /lovelace/conversazione. Sulle Android TV la stessa card resta in
+    # picture-in-picture (vc-tv-pip.js), senza coprire la dashboard.
+    # La view contiene una sola card
     # `custom:vc-livekit-call` (file /local/vc-livekit-call.js) che:
     #   1. fa preflight secure context (HA deve essere aperto in HTTPS)
     #   2. acquisisce camera+mic via getUserMedia
@@ -75,12 +53,49 @@
     # scattano normalmente; il subscribe e' nativo LiveKit, non c'e' bisogno
     # di kick manuali; il warmup e' superfluo perche' la card si avvia da
     # sola in <800ms su LAN sana.
-    - action: browser_mod.navigate
+    - action: browser_mod.javascript
       data:
-        # NB: niente `browser_id` esplicito. Senza, browser_mod 2.x invia
-        # a TUTTI i frontend registrati. Con `ALL` paradossalmente blocca
-        # l'invio (osservato 2026-04).
-        path: /lovelace/conversazione
+        # Niente browser_id: browser_mod 2.x invia a tutti i frontend.
+        # Tablet e telefoni aprono /lovelace/conversazione. Le Android TV
+        # (user agent, oppure localStorage vc-tv-pip=1) mostrano la card
+        # in un riquadro. Se lo script non carica, si torna al fullscreen.
+        code: |
+          (function () {
+            function go(path) {
+              try {
+                if (location.pathname.indexOf(path) !== -1) return;
+                window.history.pushState(null, '', path);
+                window.dispatchEvent(new CustomEvent('location-changed', {
+                  detail: { replace: true }, bubbles: true, composed: true
+                }));
+              } catch (e) {
+                try { window.location.assign(path); } catch (e2) {}
+              }
+            }
+            function start() {
+              try {
+                if (window.vcTvPip && window.vcTvPip.isAndroidTv()) {
+                  window.vcTvPip.open();
+                  return;
+                }
+              } catch (e) {}
+              go('/lovelace/conversazione');
+            }
+            if (window.vcTvPip) { start(); return; }
+            var s = document.createElement('script');
+            s.src = '/local/vc-tv-pip.js?v=' + Date.now();
+            s.onload = start;
+            s.onerror = function () { go('/lovelace/conversazione'); };
+            document.head.appendChild(s);
+          })();
+    # Android TV: overlay PiPup sopra il programma in onda. Non passa
+    # dalla dashboard Home Assistant. Se la TV e' spenta o PiPup non
+    # risponde, la chiamata sui tablet prosegue comunque.
+    - action: pyscript.videocitofono_tv_pip
+      continue_on_error: true
+      data:
+        modo: show
+        campanello: "{{ campanello }}"
     # Suoneria: vc-ring-visitor.js (loop play/pausa max 30s).
     - action: browser_mod.javascript
       data:
@@ -226,6 +241,10 @@
   conditions: []
   actions:
   - action: script.videocitofono_stop_ringtone
+  - action: pyscript.videocitofono_tv_pip
+    continue_on_error: true
+    data:
+      modo: hide
   - action: notify.videocitofono
     continue_on_error: true
     data:
@@ -260,30 +279,36 @@
     continue_on_error: true
     data:
       azione: persa
-  # Esce dalla view "Conversazione" su tutti i frontend HA. La card
-  # custom:vc-livekit-call ha un disconnectedCallback() che chiude
-  # automaticamente la Room LiveKit e ferma le track del MediaStream
-  # locale: niente cleanup manuale di RTCPeerConnection / srcObject /
-  # vc-selfview, e' tutto incapsulato nel custom element.
-  #
-  # browser_mod.navigate path:/lovelace torna alla home della dashboard
-  # default. Se l'utente non era sulla view conversazione (es. tablet
-  # in standby) la navigate non ha effetto visibile.
-  - action: browser_mod.navigate
-    data:
-      path: /lovelace
-  # Cleanup difensivo lato browser: se per qualche motivo la navigate
-  # non smonta la card (vista panel + history particolare), forziamo
-  # comunque vcLK.stop() come safety net.
+  # Esce dalla view "Conversazione" sui frontend che l'avevano aperta.
+  # La card custom:vc-livekit-call ha un disconnectedCallback() che chiude
+  # la Room LiveKit. Sulle Android TV si chiude solo il riquadro: la
+  # dashboard sotto non viene riportata alla home. Se la TV era gia' sulla
+  # view conversazione, esce anche lei.
   - action: browser_mod.javascript
     data:
       code: |
         (async () => {
-          try {
-            if (window.vcLK && window.vcLK.isActive && window.vcLK.isActive()) {
-              try { await window.vcLK.stop(); } catch(e){ console.warn('vcLK stop:', e); }
+          function go(path) {
+            try {
+              window.history.pushState(null, '', path);
+              window.dispatchEvent(new CustomEvent('location-changed', {
+                detail: { replace: true }, bubbles: true, composed: true
+              }));
+            } catch (e) {
+              try { window.location.assign(path); } catch (e2) {}
             }
-          } catch(e) { console.warn('vc fine chiamata cleanup err:', e); }
+          }
+          try {
+            if (window.vcTvPip && window.vcTvPip.isAndroidTv()) {
+              try { window.vcTvPip.close(); } catch (e) {}
+              if (location.pathname.indexOf('/conversazione') !== -1) go('/lovelace');
+            } else {
+              go('/lovelace');
+            }
+            if (window.vcLK && window.vcLK.isActive && window.vcLK.isActive()) {
+              try { await window.vcLK.stop(); } catch (e) { console.warn('vcLK stop:', e); }
+            }
+          } catch (e) { console.warn('vc fine chiamata cleanup err:', e); }
         })();
   # Retention: conserva la registrazione solo se la chiamata NON e' stata
   # risposta. Sta in fondo perche' attende qualche secondo la finalizzazione
@@ -865,6 +890,30 @@
   actions:
   - action: script.videocitofono_apri_porta
   mode: single
+- id: '1761000000034'
+  alias: Videocitofono - Azione dal riquadro Android TV
+  description: >-
+    Pulsanti della pagina aperta da PiPup sulla TV (apri, chiudi, rispondi).
+    Il nonce lo emette pyscript solo a inizio chiamata e scade da solo.
+  triggers:
+  - trigger: webhook
+    webhook_id: videocitofono_tv_ui
+    allowed_methods:
+    - POST
+    local_only: false
+  conditions: []
+  actions:
+  - action: pyscript.videocitofono_tv_action
+    data:
+      nonce: >-
+        {% set body = trigger.json if trigger.json is mapping else {} %}
+        {% set q = trigger.query if trigger.query is mapping else {} %}
+        {{ q.nonce | default(body.nonce) | default('') }}
+      azione: >-
+        {% set body = trigger.json if trigger.json is mapping else {} %}
+        {{ body.azione | default(body.button) | default('') }}
+  mode: queued
+  max: 5
 - id: "1761000000030"
   alias: Videocitofono - Apri cancello da unita esterna
   description: >-
@@ -891,3 +940,52 @@
     - action: script.cancello_ingresso
   mode: queued
   max: 5
+- id: '1761000000033'
+  alias: Frigate - Mario riconosciuto
+  description: >-
+    Push quando Frigate riconosce il volto Mario su una telecamera.
+    Topic frigate/tracked_object_update (type=face). Antispam 3 minuti.
+  triggers:
+  - trigger: mqtt
+    topic: frigate/tracked_object_update
+  conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.payload_json is mapping
+         and trigger.payload_json.type == 'face'
+         and (trigger.payload_json.name | default('', true) | string | trim | lower) == 'mario'
+         and (trigger.payload_json.score | float(0)) >= 0.8 }}
+  - condition: template
+    value_template: >-
+      {{ this.attributes.last_triggered is none
+         or (now() - this.attributes.last_triggered).total_seconds() > 180 }}
+  variables:
+    cam_id: "{{ trigger.payload_json.camera | default('telecamera') if trigger.payload_json is mapping else 'telecamera' }}"
+    cam_nome: >-
+      {% set m = {
+        'ingresso_cucina': 'Ingresso cucina',
+        'ingresso_principale': 'Ingresso principale',
+        'ingresso_laterale': 'Ingresso laterale'
+      } %}
+      {{ m.get(cam_id, cam_id) }}
+    event_id: "{{ trigger.payload_json.id | default('', true) if trigger.payload_json is mapping else '' }}"
+    score_pct: "{{ ((trigger.payload_json.score | float(0)) * 100) | int if trigger.payload_json is mapping else 0 }}"
+  actions:
+  - action: notify.videocitofono
+    data:
+      title: Frigate
+      message: Mario riconosciuto su {{ cam_nome }} ({{ score_pct }}%)
+      data:
+        tag: frigate_face_mario
+        group: frigate_face
+        channel: Frigate
+        notification_icon: mdi:face-recognition
+        url: /lovelace/home
+        clickAction: /lovelace/home
+        image: "{{ ('/api/frigate/notifications/' ~ event_id ~ '/snapshot.jpg') if event_id else '' }}"
+  - action: persistent_notification.create
+    data:
+      title: Mario riconosciuto
+      message: Visto da {{ cam_nome }} ({{ score_pct }}%).
+      notification_id: frigate_face_mario
+  mode: single

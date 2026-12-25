@@ -1,0 +1,13 @@
+{
+  "casa-esempio.duckdns.org": "il-tuo-dominio.duckdns.org",
+  "mario_rossi": "nome_cognome",
+  "Mario R.": "Nome C.",
+  "giulia_bianchi": "nome_cognome",
+  "Giulia B.": "Nome C.",
+  "'mario'": "'nome'",
+  "face_mario": "face_nome",
+  "Mario": "Nome",
+  "ingresso_laterale": "nome_telecamera",
+  "Ingresso laterale": "Nome telecamera",
+  "sonoff_1000000000": "sonoff_id_del_dispositivo"
+}

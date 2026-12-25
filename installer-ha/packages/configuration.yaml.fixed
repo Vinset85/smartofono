@@ -36,9 +36,9 @@ notify:
   - platform: group
     name: videocitofono
     services:
-      - service: mobile_app_vinset_iphone
-      - service: mobile_app_vinset_iphone_vecchio
-      - service: mobile_app_iphone_stefania
+      - service: mobile_app_telefono_mario
+      - service: mobile_app_telefono_mario_vecchio
+      - service: mobile_app_telefono_giulia
 
 media_player:
   - platform: xiaomi_tv
@@ -236,7 +236,7 @@ command_line:
   - sensor:
       name: Registro Videocitofono
       unique_id: vc_registro
-      command: "cat /config/www/registro_videocitofono.json"
+      command: "cat /config/videocitofono_registro.json"
       value_template: "ok"
       scan_interval: 30
       json_attributes:
@@ -520,8 +520,6 @@ input_select:
     name: Metodo NFC - Icona
     options:
       - default
-      - icons8-rfid-signal-100.png
-      - icons8-rfid-signal-500.png
       - icons8-rfid-500.png
     initial: icons8-rfid-500.png
     icon: mdi:nfc-variant

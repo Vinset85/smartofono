@@ -42,30 +42,50 @@ Dashboard > Risorse** come `/local/<nome>.js`, tipo "modulo JavaScript".
 
 ```
 installer-ha/
-├── install.sh                  copia tutto in /config e verifica i segreti
+├── install.sh                  prima installazione, sull'host di HA
+├── deploy.sh                   aggiornamenti successivi, dal Mac via SSH
 ├── secrets.yaml.example        le chiavi da generare, senza valori
+├── personale.example.json      nomi e dominio veri al posto dei segnaposto
 ├── packages/                   *.fixed: entità, automazioni e script di HA
-├── pyscript/                   la logica: registro chiamate, NFC, volti,
-│                               PIN ospiti, audit, voce notturna, icone
-├── www/                        le card custom, SDK LiveKit 2.23.0, minion.mp3
-├── tests/                      template MQTT/notify e health LiveKit (stdlib)
-├── lovelace/                   le viste: dashboard, PIN ospiti, salute
-├── themes/                     glass e vc-minimal
+├── pyscript/                   la logica: registro chiamate, NFC, volti, PIN
+│                               ospiti, audit, voce notturna, icone, TV
+├── www/                        le card custom, SDK LiveKit, suoneria
+├── lovelace/                   la dashboard completa, da adattare
+├── themes/                     Minimal, Minimal Schermo e Atrio
 ├── config/                     go2rtc e i default del pannello
 ├── livekit/                    lo stack delle videochiamate (Docker)
-└── scripts/                    deploy e manutenzione
+├── scripts/                    quello che usa deploy.sh, e il deploy di LiveKit
+└── tests/                      template, deploy e sicurezza (solo stdlib)
 ```
 
 I file in `packages/` hanno estensione `.fixed` e l'installer la toglie quando
 li copia: in `/config/packages/` arrivano come `configuration.yaml`,
 `automations.yaml` e `scripts.yaml`.
 
+## Aggiornare
+
+```bash
+./deploy.sh --prova    # dice cosa cambierebbe
+./deploy.sh
+```
+
+Lo script sostituisce una per una le automazioni e gli script del videocitofono
+e lascia stare tutto il resto dell'impianto. Fa una copia in
+`/config/vc-backups/`, chiede a Home Assistant se la configurazione è valida e,
+se non lo è, rimette i file di prima. Non riavvia niente e non modifica
+`configuration.yaml`: se lì manca un helper o un sensore, lo segnala.
+
+Nel repository nomi e dominio sono inventati. Quelli veri vanno in
+`personale.json` (modello: `personale.example.json`), che git ignora e che il
+deploy applica al volo.
+
 ## I segreti
 
 Nel repository non c'è nessuna credenziale: `secrets.yaml.example` elenca le
-chiavi con un segnaposto al posto del valore. Le tre che vanno **generate** e
-non recuperate da qualche parte sono `vc_egress_secret`,
-`videocitofono_cmd_secret` e `livekit_api_secret`:
+chiavi con un segnaposto al posto del valore. Quelle che vanno **generate** e
+non recuperate da qualche parte sono `vc_egress_secret` e
+`videocitofono_cmd_secret`, più i segreti di LiveKit, che stanno
+in `/addons/livekit/.secrets` sull'host:
 
 ```bash
 openssl rand -hex 32
@@ -87,6 +107,14 @@ Il pannello e Home Assistant si parlano su MQTT sotto il prefisso
 L'elenco esatto dei topic sta in `installer-rpi/app/modules/mqtt_client.py` e
 nei pyscript che li ascoltano: è lì che va guardato, perché una tabella scritta
 a mano si scolla dal codice al primo topic nuovo.
+
+## Cosa è pubblico e cosa no
+
+Tutto quello che sta in `/config/www` è leggibile da Internet **senza login**
+sotto `/local/`. Per questo il registro delle chiamate sta fuori, in
+`/config/videocitofono_registro.json`, e i filmati, che invece devono stare lì
+per poterli riprodurre, hanno nel nome una parte casuale. L'anteprima dal vivo
+passa da Caddy solo con una firma rilasciata da Home Assistant.
 
 ## Cosa l'installer non fa, e perché
 

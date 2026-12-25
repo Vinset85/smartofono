@@ -12,7 +12,6 @@ I file sono accessibili via HTTP HA come /local/vc-sfondi/<nome>, così il RPi
 puo' scaricarli senza credenziali (within LAN).
 """
 import base64
-import json
 import os
 import re
 from builtins import open

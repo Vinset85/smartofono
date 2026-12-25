@@ -23,6 +23,8 @@
  *   identity_prefix: ha             # opzionale
  *   open_door_script: script.videocitofono_apri_porta   # opzionale
  *   hangup_script: script.videocitofono_chiudi          # opzionale
+ *   pip: false                          # true: riquadro Android TV
+ *                                       # (identity tv, niente navigate)
  *
  * Lifecycle:
  *   - connectedCallback (la view e' aperta): preflight secure context →
@@ -45,9 +47,8 @@
 
   // ---- ICE candidate IP blacklist ----------------------------------------
   // Sulla LAN dell'utente esiste un conflitto di IP: il Pi videocitofono
-  // (MAC 2c:cf:67:ec:93:a0) risponde a 192.168.1.185 (wlan0) E a
-  // 192.168.1.52 (eth0). Un secondo Pi (MAC ...:a1) risponde anche a
-  // 192.168.1.52. Quando il browser del tablet (che ha un'interfaccia
+  // risponde a 192.168.1.185 (wlan0) E a 192.168.1.52 (eth0), e un secondo
+  // Pi risponde anche lui a 192.168.1.52. Quando il browser del tablet (che ha un'interfaccia
   // virtuale, hotspot mobile o cache stale) annuncia 192.168.1.185 o
   // 192.168.1.52 come ICE host candidate suo, il LiveKit server invia
   // DTLS verso quegli IP -> ARP risolve sul MAC del Pi -> i pacchetti
@@ -279,6 +280,16 @@
       );
       this._micEnabled = true;
       this._camEnabled = !this._cfg.audio_only;
+      this._applyPipChrome();
+    }
+
+    _applyPipChrome() {
+      const wrap = this._renderRoot && this._renderRoot.querySelector('.wrap');
+      if (wrap) wrap.classList.toggle('pip', !!(this._cfg && this._cfg.pip));
+    }
+
+    _emitPip(name) {
+      this.dispatchEvent(new CustomEvent(name, { bubbles: true, composed: true }));
     }
 
     set hass(hass) {
@@ -625,6 +636,7 @@
         this._unmuteRemoteAudio();
         this._status = 'live';
         this._render();
+        if (this._cfg && this._cfg.pip) this._emitPip('vc-pip-answered');
 
         // Notifica al Pi: modalita' risposta (audio-only vs video).
         try {
@@ -730,6 +742,10 @@
       } catch (_) {}
       this._status = 'answered_elsewhere';
       this._render();
+      if (this._cfg && this._cfg.pip) {
+        this._emitPip('vc-pip-close');
+        return;
+      }
       await this._teardown().catch(() => {});
       this._navigateOut();
     }
@@ -797,6 +813,24 @@
     overflow: hidden;
     font-family: var(--primary-font-family, system-ui, sans-serif);
   }
+  .wrap.pip {
+    min-height: 0;
+    height: 100%;
+  }
+  .wrap.pip .btn { width: 48px; height: 48px; --mdc-icon-size: 22px; }
+  .wrap.pip .controls { gap: 10px; padding: 8px; }
+  .wrap.pip .btn-answer { width: 64px; height: 64px; --mdc-icon-size: 30px; }
+  .wrap.pip .ring-actions { gap: 12px; }
+  .wrap.pip .ring-overlay { padding: 8px 8px 12px; gap: 8px; }
+  .wrap.pip .ring-caller { font-size: 0.95rem; }
+  .wrap.pip .ring-action-label { font-size: 0.72rem; }
+  .wrap.pip .self {
+    width: 28%; min-width: 72px; max-width: 160px;
+    right: 8px; bottom: 72px;
+  }
+  .wrap.pip .status { font-size: 0.75rem; top: 8px; left: 8px; }
+  .wrap.pip.pip-live .btn { width: 64px; height: 64px; --mdc-icon-size: 28px; }
+  .wrap.pip.pip-live .controls { gap: 18px; padding: 16px; }
   .remote {
     position: absolute; inset: 0;
     width: 100%; height: 100%;
@@ -1267,6 +1301,10 @@
         const [domain, service] = String(target).split('.');
         try { this._hass.callService(domain, service, {}); } catch (_) {}
       }
+      if (this._cfg && this._cfg.pip) {
+        this._emitPip('vc-pip-close');
+        return;
+      }
       await this._teardown();
       // navigazione fuori: se la view e' /lovelace/conversazione torna alla home.
       try {
@@ -1304,6 +1342,6 @@
     });
   }
 
-  const VC_BUILD = '2026-10-18.mdi-call';
+  const VC_BUILD = '2026-11-03.tv-pip';
   console.log('[vc-livekit-call-v3] custom card registrata, build=' + VC_BUILD);
 })();
