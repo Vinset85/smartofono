@@ -291,6 +291,9 @@ def test_token_issuer_richiede_secret():
     js = (ROOT / "www" / "vc-livekit.js").read_text()
     assert "X-VC-Token" in js
     assert "input_text.videocitofono_lk_token" in js
+    conf = (ROOT / "packages" / "configuration.yaml.fixed").read_text()
+    assert "initial: !secret videocitofono_lk_token" in conf
+    assert "videocitofono_lk_token:" in (ROOT / "secrets.yaml.example").read_text()
     assert "initial_state: false" in AUTO
     assert "1761000000006" in AUTO
 

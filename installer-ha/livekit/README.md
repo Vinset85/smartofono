@@ -154,7 +154,7 @@ Nei file del repository c'è solo il segnaposto. I valori veri stanno in
 `/addons/livekit/.secrets` sull'host e il deploy li inserisce da lì. Per cambiare
 la chiave di LiveKit: `openssl rand -hex 32`, mettila in `LIVEKIT_API_SECRET` e
 rilancia `deploy-livekit-stack.sh`. `TOKEN_ISSUER_SECRET` va cambiato anche sul
-Raspberry (`VC_LK_TOKEN_SECRET`) e nell'helper `videocitofono_lk_token` di HA;
+Raspberry (`VC_LK_TOKEN_SECRET`) e in `videocitofono_lk_token` di `secrets.yaml`;
 `EGRESS_SECRET` anche in `vc_egress_secret` di `secrets.yaml`.
 
 ## Troubleshooting

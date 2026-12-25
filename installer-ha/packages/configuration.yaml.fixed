@@ -598,7 +598,9 @@ input_text:
   videocitofono_lk_token:
     name: Token issuer LiveKit
     mode: password
-    initial: ""
+    # Le card lo mandano al token issuer. Con un valore scritto a mano si
+    # svuotava a ogni riavvio di HA e la chiamata dal tablet riceveva 401.
+    initial: !secret videocitofono_lk_token
 
 # ---------------------------------------------------------------------------
 # go2rtc keep-alive
