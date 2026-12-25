@@ -17,7 +17,6 @@ API:
     GuestPinManager.try_match(plain_pin) -> dict | None
     GuestPinManager.list() -> [dict, ...]
     GuestPinManager.revoke(id_) -> bool
-    GuestPinManager.purge_expired() -> int
 
 I PIN ospite sono distinti dai PIN normali: hanno l'attributo
 `apre` configurabile e `metodo_label` = "guest" nei log MQTT.
