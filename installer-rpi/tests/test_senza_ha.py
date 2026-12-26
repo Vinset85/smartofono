@@ -718,3 +718,21 @@ def test_chiamata_si_sente_solo_il_primo_che_risponde():
         await lk._consume_audio(Rtc, b"uno", "ha-uno")
     asyncio.run(prova())
     assert ab.voci == [b"uno"] * 3 and ab.fermate == 1
+
+
+def test_saluti_naturali_e_senza_ripetizioni():
+    import datetime as dt
+    from modules.greetings import all_greetings, build_greeting
+
+    mattina = dt.datetime(2026, 12, 26, 9, 0)
+    viste = [build_greeting("Mario", "M", now=mattina) for _ in range(8)]
+    for a, b in zip(viste, viste[1:]):
+        assert a != b, f"ripetizione consecutiva: {a}"
+    tutte = all_greetings("Mario", "M")
+    assert len(tutte) >= 10
+    assert all("Mario" in f for f in tutte)
+
+
+def test_tts_voce_italiana_predefinita():
+    from modules import tts
+    assert tts.EDGE_DEFAULT_VOICE == "it-IT-IsabellaNeural"

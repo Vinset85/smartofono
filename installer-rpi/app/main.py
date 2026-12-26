@@ -363,7 +363,7 @@ class VideocitofonoApp(App):
             word_gap_ms=int(tts_cfg.get("word_gap_ms", 50)),
             engine=str(tts_cfg.get("engine", "auto")),
             piper_voice=str(tts_cfg.get("piper_voice", "")),
-            length_scale=float(tts_cfg.get("length_scale", 1.10)),
+            length_scale=float(tts_cfg.get("length_scale", 1.00)),
             noise_scale=float(tts_cfg.get("noise_scale", 0.667)),
             noise_w=float(tts_cfg.get("noise_w", 0.8)),
             edge_voice=str(tts_cfg.get("edge_voice", "")),
@@ -374,6 +374,10 @@ class VideocitofonoApp(App):
             in_call=lambda: (getattr(self.ctx, "lk_session", None) is not None
                              or getattr(self.ctx, "lk_preview", None) is not None),
         )
+        try:
+            self.tts.prepara_utenti(self.pin_manager.list_users())
+        except Exception as _e:
+            LOG.debug("tts precache err: %s", _e)
 
         # ---- Audit DB (sqlite) per audit trail / unknowns / anomaly ----
         try:
