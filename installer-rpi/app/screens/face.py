@@ -33,6 +33,9 @@ from modules.greetings import build_greeting
 
 LOG = logging.getLogger(__name__)
 
+# Luminosita' media (0-255) sotto cui la camera non distingue un viso.
+BUIO = 40.0
+
 _PREVIEW_W = 640
 _PREVIEW_H = 480
 _PREVIEW_FPS = 20.0  # il massimo della camera in modo "face"
@@ -112,6 +115,8 @@ class FaceScreen(BgScreen):
     # mostriamo la cover "Avvio riconoscimento facciale" e teniamo nascosto
     # il preview (che altrimenti mostrerebbe il frame della sessione prec.).
     cam_ready = BooleanProperty(False)
+    # 0..1: al buio lo schermo diventa bianco e illumina il viso.
+    luce = NumericProperty(0.0)
 
     def __init__(self, app_ctx, bg_source: str | None = None, **kw):
         super().__init__(bg_source=bg_source, **kw)
@@ -132,6 +137,7 @@ class FaceScreen(BgScreen):
         self._consec_unknown = 0  # riconoscimenti di fila con volto sconosciuto
         self._avviso_fisso = ""
         self._cam_ready_ev = None
+        self._luce_accesa = False
         self._preview_tex = None
         self._startup_pulse_anim: Optional[Animation] = None
 
@@ -144,6 +150,9 @@ class FaceScreen(BgScreen):
         self.cam_ready = False
         self.scanning = True
         self.face_detected = False
+        Animation.cancel_all(self, "luce")
+        self.luce = 0.0
+        self._luce_accesa = False
         self._prepare_startup_overlay()
         self._t0 = time.time()
         self._submitting = False
@@ -363,6 +372,11 @@ class FaceScreen(BgScreen):
             frame = self._latest_frame
         if frame is None:
             return
+        if not self._luce_accesa and frame[::16, ::16].mean() < BUIO:
+            # Resta accesa fino all'uscita: spegnerla rifarebbe buio.
+            self._luce_accesa = True
+            LOG.info("face: buio, illumino con lo schermo")
+            Animation(luce=1.0, duration=0.3).start(self)
         try:
             h, w = frame.shape[:2]
             tex = self._preview_tex
@@ -562,6 +576,12 @@ class FaceScreen(BgScreen):
         if self._submitting:
             return
         self._submitting = True
+        with self._cap_lock:
+            frame = self._latest_frame
+        if frame is not None:
+            LOG.info("face: tempo scaduto (luminosita' %.0f, luce %s)",
+                     frame[::16, ::16].mean(),
+                     "accesa" if self._luce_accesa else "spenta")
         self._stop_scan_animation()
         try:
             self.app_ctx.sound.play("error")

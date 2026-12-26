@@ -332,11 +332,27 @@ def test_deploy_riconosce_tutte_le_voci_del_repo():
 def test_guasti_avvisano_i_telefoni():
     """Un avviso solo dentro HA non lo vede nessuno."""
     voci = {b[:13]: b for b in AUTO.replace('"', "'").split("- id: '")}
-    for i in ("1761000000020", "1761000000022", "1761000000026", "1761000000035"):
+    for i in ("1761000000020", "1761000000022", "1761000000026", "1761000000035",
+              "1761000000036"):
         assert "action: notify.videocitofono" in voci[i], i
     # Il broker sta sul Pi: spento lui, il sensore va unavailable, non off.
     assert "not is_state('binary_sensor.videocitofono_online', 'on')" in voci["1761000000035"]
     assert "event: start" in voci["1761000000035"]
+
+
+def test_conversazione_non_tagliata_a_tre_minuti():
+    voci = {b[:13]: b for b in AUTO.replace('"', "'").split("- id: '")}
+    t = voci["1761000000004"]
+    assert "minutes: 11" in t and "startswith('risposto')" in t
+
+
+def test_notifica_con_la_foto_non_risuona():
+    voci = {b[:13]: b for b in AUTO.split("- id: '")}
+    seconda = voci["1761000000021"].split("wait_for_trigger", 1)[1]
+    assert "image.videocitofono_visitatore" in seconda
+    assert "state: chiamata_in_corso" in seconda  # non se hanno gia' risposto
+    assert "alert_once: true" in seconda and "sound: none" in seconda
+    assert "tag: videocitofono_chiamata" in seconda
 
 
 def test_copia_del_pi_controllata_e_non_pubblica():

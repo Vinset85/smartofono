@@ -319,12 +319,9 @@
 - id: '1761000000004'
   alias: Videocitofono - Timeout chiamata
   description: >-
-    Auto-chiude la chiamata se resta in stato ON per piu' di 3 minuti
-    senza che nessuno l'abbia chiusa manualmente (ne' rispondendo, ne'
-    rifiutando, ne' annullando dal RPi). Necessario perche' il
-    binary_sensor non ha piu' off_delay (lo avevamo, ma faceva cadere le
-    conversazioni lunghe). Senza questa rete di sicurezza, una chiamata
-    "dimenticata" resterebbe attiva per sempre.
+    Chiude la chiamata se nessuno risponde entro 3 minuti, o dopo 11 minuti
+    di conversazione. E' la rete di sicurezza: il pannello chiude da solo a
+    60 secondi senza risposta e a 10 minuti di conversazione.
   triggers:
   - trigger: state
     entity_id:
@@ -332,7 +329,19 @@
     to: 'on'
     for:
       minutes: 3
-  conditions: []
+    id: squillo
+  - trigger: state
+    entity_id:
+    - binary_sensor.stato_chiamata_videocitofono
+    to: 'on'
+    for:
+      minutes: 11
+    id: conversazione
+  conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.id == 'conversazione'
+         or not states('sensor.videocitofono_stato_chiamata_raw').startswith('risposto') }}
   actions:
   - action: script.videocitofono_chiudi
   mode: single
@@ -634,6 +643,27 @@
       data:
         tag: videocitofono_health_alert
   mode: restart
+- id: '1761000000036'
+  alias: Videocitofono - Alert troppi PIN sbagliati
+  description: Avvisa i telefoni quando il tastierino si blocca per i troppi errori.
+  triggers:
+  - trigger: mqtt
+    topic: videocitofono/evento
+    value_template: "{{ value_json.tipo if value_json is mapping else '' }}"
+    payload: pin_blocco
+  conditions: []
+  actions:
+  - action: notify.videocitofono
+    data:
+      title: Videocitofono
+      message: >-
+        Troppi PIN sbagliati al pannello esterno: tastierino bloccato per
+        {{ trigger.payload_json.dati.minuti }} minuti.
+      data:
+        tag: videocitofono_pin_blocco
+        group: videocitofono
+        channel: Videocitofono
+  mode: single
 - id: '1761000000035'
   alias: Videocitofono - Alert pannello spento
   description: >-
@@ -909,6 +939,7 @@
   alias: Videocitofono - Notifica mobile chiamata
   description: >-
     Push Companion su chiamata_in_corso (MQTT videocitofono/chiamata).
+    Appena il pannello manda la foto di chi suona, la aggiunge.
     Tap apre /lovelace/conversazione (card custom:vc-livekit-call-v3).
     iOS: data.url; Android: data.clickAction (formato Companion).
   triggers:
@@ -962,6 +993,42 @@
           - alert
           - sound
           - badge
+  # La stessa notifica si aggiorna con la foto, senza suonare di nuovo.
+  - wait_for_trigger:
+    - trigger: state
+      entity_id: image.videocitofono_visitatore
+      to: null
+    timeout:
+      seconds: 25
+    continue_on_timeout: false
+  - condition: state
+    entity_id: sensor.videocitofono_stato_chiamata_raw
+    state: chiamata_in_corso
+  - action: notify.videocitofono
+    data:
+      title: Videocitofono
+      message: Suonano alla porta. Cercano {{ nome_ricercato }}
+      data:
+        image: "/api/image_proxy/image.videocitofono_visitatore?v={{ now().timestamp() | int }}"
+        url: '{{ nav_path }}'
+        clickAction: '{{ nav_path }}'
+        tag: videocitofono_chiamata
+        group: videocitofono
+        channel: Videocitofono
+        importance: high
+        priority: high
+        ttl: 0
+        alert_once: true
+        notification_icon: mdi:doorbell-video
+        actions:
+        - action: VC_APRI_PORTA
+          title: Apri porta
+        - action: URI
+          title: Apri conversazione
+          uri: '{{ nav_path }}'
+        push:
+          sound: none
+          interruption-level: time-sensitive
   mode: restart
 - id: '1761000000024'
   alias: Videocitofono - Companion azione Apri porta

@@ -129,7 +129,8 @@ class AdminScreen(BgScreen):
             self.messaggio = "PIN ospite non disponibile"
             return
         nome = self._nome() or "Ospite"
-        rid, pin = gp.create(label=nome, valid_hours=24, max_uses=1, scope="porta")
+        rid, pin = gp.create(label=nome, valid_hours=24, max_uses=1, scope="porta",
+                             rifiuta=self.app_ctx.pin_manager.rifiuto)
         self.app_ctx.record_event("guest_created", method="guest", user="ospite",
                                   meta={"id": rid, "label": nome, "da": "pannello"})
         self.messaggio = f"PIN per {nome}: {pin} (24 ore, 1 ingresso)"

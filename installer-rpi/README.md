@@ -127,6 +127,20 @@ Il volto apre solo dopo un **battito di ciglia**, sia dalla schermata Volto sia
 con la scansione automatica: ferma le foto, non un video del volto mostrato da un
 telefono. Senza dlib il battito non si misura e il volto non apre. Si disattiva
 con `face_recognition.liveness_enabled` e `auto_recognize.require_liveness`.
+Al buio la schermata Volto diventa bianca e illumina il viso.
+
+**PIN**: quelli banali (cifre uguali o in fila) non si possono creare. Troppi
+errori bloccano il tastierino per 5, poi 10, 20, 40 e 60 minuti, con avviso ai
+telefoni; un PIN giusto azzera il conto.
+
+**NFC**: i telefoni cambiano UID a ogni lettura, perciò non si possono
+registrare come badge.
+
+## Chiamata
+
+Senza risposta si chiude dopo 60 secondi, in conversazione dopo 10 minuti. Se
+chi ha risposto perde la rete, il pannello lo aspetta 20 secondi. Se rispondono
+in due si sente e si vede solo il primo; l'altro subentra quando il primo esce.
 
 GPIO12 è solo il comando. I 12 V della serratura possono uscire dall'header
 dell'HAT PoE (F), così in blackout restano sotto l'UPS dello switch: schema
@@ -139,6 +153,8 @@ e specifiche della serratura in
 | ---------------------------- | ------------------------------------------------------------------------ |
 | `videocitofono/chiamata`     | `{"stato":"chiamata_in_corso","campanello":"famiglia_rossi"}`         |
 | `videocitofono/chiamata`     | `{"stato":"annullata","campanello":"famiglia_rossi"}`                 |
+| `videocitofono/visitatore/foto` | JPEG 640x360 di chi suona                                             |
+| `videocitofono/evento`       | `{"tipo":"pin_blocco","dati":{"minuti":5}}`                            |
 | `videocitofono/apertura`     | `{"metodo":"pin","utente":"Admin","scope":"porta"}`                      |
 | `videocitofono/evento`       | `{"tipo":"boot","dati":{"versione":"1.5.3"}}`                            |
 

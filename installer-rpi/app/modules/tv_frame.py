@@ -38,6 +38,12 @@ def publish_array(arr, width, height):
         _seq += 1
 
 
+def ultimo() -> bytes:
+    """Ultima immagine della camera in chiamata, vuota se non ce n'e'."""
+    with _lock:
+        return _jpeg
+
+
 def clear():
     global _jpeg
     with _lock:

@@ -102,6 +102,15 @@ mqtt:
       # `for: 00:03:00` sul trigger state ON, NON con off_delay (che
       # cadrebbe e farebbe scattare l'automation di stop suoneria anche
       # durante chiamate lunghe).
+  # Foto di chi suona, mandata dal pannello poco dopo lo squillo: finisce
+  # nella notifica sui telefoni.
+  image:
+    - name: "Videocitofono Visitatore"
+      unique_id: vc_visitatore
+      image_topic: "videocitofono/visitatore/foto"
+      content_type: image/jpeg
+      availability: *vc_avail
+      icon: mdi:account-box-outline
   sensor:
     - name: "Videocitofono Ultimo Campanello"
       unique_id: vc_ultimo_campanello

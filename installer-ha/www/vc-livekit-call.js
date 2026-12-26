@@ -251,6 +251,7 @@
       this._intentionalClose = false;
       this._retryAttempt = 0;
       this._retryTimer = null;
+      this._riprendi = null;
       // Flusso "ring -> answer": all'apertura della view la card si
       // collega alla Room, sottoscrive i track del Pi e mostra il video
       // del visitatore SENZA audio e senza pubblicare nulla. Solo dopo
@@ -363,6 +364,9 @@
     _scheduleRetry(reason) {
       if (this._intentionalClose) return;
       if (this._retryTimer) return;
+      // Caduta la rete a conversazione aperta: al rientro si riprende da soli,
+      // il pannello aspetta 20 secondi prima di chiudere.
+      if (this._answered) this._riprendi = this._answerMode;
       this._retryAttempt += 1;
       const max = 20;
       if (this._retryAttempt > max) {
@@ -491,10 +495,12 @@
 
       room
         .on(lk.RoomEvent.ConnectionStateChanged, (s) => {
+          if (this._room !== room) return;
           this._status = 'state:' + s;
           this._render();
         })
         .on(lk.RoomEvent.Disconnected, (reason) => {
+          if (this._room !== room) return; // chiusa da noi
           this._status = 'disconnected';
           this._render();
           this._scheduleRetry(reason);
@@ -532,6 +538,9 @@
       this._status = 'ringing';
       this._retryAttempt = 0;
       this._render();
+      const riprendi = this._riprendi;
+      this._riprendi = null;
+      if (riprendi) await this._answer(riprendi);
       // Build-report diagnostico: pubblica build+identity su MQTT, cosi'
       // e' verificabile quale versione della card gira su ogni dispositivo
       // (serve a distinguere "card vecchia in cache" da "bug logico").
@@ -769,9 +778,11 @@
     }
 
     async _teardown() {
+      if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = null; }
       const room = this._room;
       const stream = this._localStream;
       this._room = null;
+      this._riprendi = null;
       this._localStream = null;
       this._remoteAttached = false;
       this._status = 'closed';
@@ -1342,6 +1353,6 @@
     });
   }
 
-  const VC_BUILD = '2026-11-03.tv-pip';
+  const VC_BUILD = '2026-12-26.riprende';
   console.log('[vc-livekit-call-v3] custom card registrata, build=' + VC_BUILD);
 })();

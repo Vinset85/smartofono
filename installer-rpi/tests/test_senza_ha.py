@@ -145,15 +145,15 @@ def test_pin_admin_non_duplicato():
     if _manca("bcrypt", "yaml"):
         return
     m = _pin(tempfile.mkdtemp()).PinManager({})
-    m.set_admin_pin("1111")
-    m.set_user_pin("Luca", "2222")
+    m.set_admin_pin("1357")
+    m.set_user_pin("Luca", "2468")
     try:
-        m.set_admin_pin("2222")
+        m.set_admin_pin("2468")
         raise AssertionError("PIN duplicato accettato")
     except ValueError:
         pass
-    m.set_admin_pin("3333")
-    assert m.try_match("3333")["ruolo"] == "admin"
+    m.set_admin_pin("3690")
+    assert m.try_match("3690")["ruolo"] == "admin"
 
 
 def test_config_rovinata_app_parte():
@@ -598,3 +598,119 @@ def test_json_atomico():
     p.write_text("{}")  # tipo sbagliato: usa la copia
     assert leggi_json(p, list) == [1]
     assert not p.with_name("x.json.tmp").exists()
+
+
+def _badge(uid):
+    return type("Tag", (), {"identifier": bytes.fromhex(uid)})()
+
+
+def test_nfc_badge_appoggiato_vale_una_volta():
+    from modules.nfc_reader import NfcReader
+    letti = []
+    r = NfcReader(cooldown_sec=0.2, on_tag=letti.append)
+    for _ in range(8):  # resta sul lettore ben oltre l'attesa
+        r._on_connect(_badge("04aabbcc"))
+        time.sleep(0.05)
+    assert letti == ["04aabbcc"]
+    time.sleep(0.25)  # tolto e riappoggiato
+    r._on_connect(_badge("04aabbcc"))
+    assert len(letti) == 2
+
+
+def test_nfc_iscrizione_non_apre():
+    from modules.nfc_reader import NfcReader, uid_casuale
+    letti, esito = [], []
+    r = NfcReader(on_tag=letti.append)
+    r.is_reader_ready = lambda: True
+    t = threading.Thread(target=lambda: esito.append(r.enroll_next(2.0)))
+    t.start()
+    time.sleep(0.1)
+    r._on_connect(_badge("04aabbcc"))
+    t.join(2)
+    r._on_connect(_badge("04aabbcc"))  # ancora appoggiato
+    assert esito == ["04aabbcc"] and letti == []
+    assert uid_casuale("08A1B2C3")
+    assert not uid_casuale("04aabbcc") and not uid_casuale("08a1b2c3d4e5f6")
+
+
+def test_badge_e_pin_ospite_sopravvivono_a_un_file_rovinato():
+    from modules.guest_pin import GuestPinManager
+    from modules.nfc_reader import NfcLibrary
+    d = Path(tempfile.mkdtemp())
+    NfcLibrary(str(d / "nfc.json")).add("04AABBCC", "Mario")
+    (d / "nfc.json").write_text('{"04')
+    assert NfcLibrary(str(d / "nfc.json")).find_by_uid("04aabbcc")["nome"] == "Mario"
+    g = GuestPinManager(str(d / "ospiti.json"))
+    rid, pin = g.create("Idraulico", max_uses=1)
+    (d / "ospiti.json").write_text("")
+    g = GuestPinManager(str(d / "ospiti.json"))
+    assert g.try_match(pin, consume=False)["id"] == rid
+    assert g.consuma(rid) and not g.consuma(rid)
+    assert g.try_match(pin) is None
+
+
+def test_pin_banali_e_prefissi_rifiutati():
+    if _manca("bcrypt"):
+        return
+    from modules import pin_manager as pm
+    vecchio, pm.USERS_FILE = pm.USERS_FILE, Path(tempfile.mkdtemp()) / "users.json"
+    try:
+        m = pm.PinManager({})
+        for pin in ("1234", "9876", "0000", "121212"):
+            assert pm.pin_banale(pin) and not m.set_user_pin("Luca", pin)["ok"]
+        assert m.set_user_pin("Luca", "2580")["ok"]
+        assert m.set_user_pin("Luca", "258013")["ok"]  # il proprio si allunga
+        assert m.set_user_pin("Luca", "2580")["ok"]
+        assert not m.set_user_pin("Anna", "258099")["ok"]
+        assert m.rifiuto("25801") and not m.rifiuto("739164")
+    finally:
+        pm.USERS_FILE = vecchio
+
+
+def test_pin_blocco_sempre_piu_lungo():
+    from modules.pin_manager import PinManager
+    m = PinManager({"max_tentativi": 5, "lockout_secondi": 300})
+    durate = []
+    for _ in range(5):
+        for _ in range(5):
+            m.register_failure()
+        durate.append(round(m.lockout_remaining, -1))
+    assert durate == [300, 600, 1200, 2400, 3600]
+    m._lockout_until = 0.0
+    m.registra_successo()
+    for _ in range(5):
+        m.register_failure()
+    assert m.lockout_remaining <= 300
+
+
+def test_chiamata_si_sente_solo_il_primo_che_risponde():
+    import asyncio
+    from modules.livekit_client import LiveKitSubscribeClient
+
+    class Audio:
+        def __init__(self):
+            self.voci, self.fermate = [], 0
+
+        def feed_webrtc_pcm(self, pcm, rate, canali):
+            self.voci.append(pcm)
+
+        def stop_webrtc(self):
+            self.fermate += 1
+
+    class Rtc:
+        @staticmethod
+        async def AudioStream(track, **_):
+            for _ in range(3):
+                await asyncio.sleep(0)
+                yield type("E", (), {"frame": type("F", (), {"data": track})()})()
+    ab = Audio()
+    lk = LiveKitSubscribeClient(audio_backchannel=ab)
+    assert lk.rispondente == ""
+    lk._in_linea = ["ha-uno", "ha-due"]
+
+    async def prova():
+        await lk._consume_audio(Rtc, b"due", "ha-due")
+        assert ab.voci == [] and ab.fermate == 0
+        await lk._consume_audio(Rtc, b"uno", "ha-uno")
+    asyncio.run(prova())
+    assert ab.voci == [b"uno"] * 3 and ab.fermate == 1

@@ -95,7 +95,7 @@ from modules.anomaly import AnomalyDetector
 from modules.health import HealthReporter
 from modules.auto_enroll import AutoEnroller
 from modules.connectivity import ConnectivityMonitor
-from modules.nfc_reader import NfcReader, NfcLibrary
+from modules.nfc_reader import NfcReader, NfcLibrary, uid_casuale
 from modules.door_gpio import DoorRelay
 from modules.reed import ReedSwitch
 from modules.version import get_version
@@ -684,6 +684,8 @@ class VideocitofonoApp(App):
         self.talkback.start()
         # Consumer audio-only WebRTC (modalita' "Risposta audio")
         self.webrtc_audio = WebRTCAudioController(self.talkback)
+        self._risposta_dal = self._in_linea_visto = 0.0
+        Clock.schedule_interval(self._sorveglia_chiamata, 1.0)
 
         # Pulsante chiamata fisico GPIO (opzionale, solo se installato gpiozero)
         self.button = None
@@ -1121,8 +1123,62 @@ class VideocitofonoApp(App):
             )
             Clock.schedule_once(
                 lambda *_: self.start_call_visitor_recognition(), 2.5)
+            if _LK_PUBLISH:
+                self._manda_foto_visitatore()
         except Exception as e:
             LOG.warning("LiveKit start post-pause err: %s", e)
+
+    # Chi ha risposto puo' sparire (telefono scarico, rete persa): il pannello
+    # non deve restare in conversazione da solo, ne' una chiamata dimenticata
+    # aperta tenere accesi camera e microfono.
+    CHIAMATA_SENZA_NESSUNO_SEC = 20.0
+    CHIAMATA_MAX_SEC = 600.0
+
+    def _sorveglia_chiamata(self, *_) -> None:
+        cur = self.sm.current
+        risposta = cur == "conversation" or (
+            cur == "calling" and self.sm.get_screen("calling").risposto)
+        if not risposta:
+            self._risposta_dal = self._in_linea_visto = 0.0
+            return
+        ora = time.monotonic()
+        lk = getattr(self.ctx, "lk_session", None)
+        if not self._risposta_dal:
+            self._risposta_dal = self._in_linea_visto = ora
+        if lk is not None and lk.rispondente:
+            self._in_linea_visto = ora
+        if ora - self._risposta_dal >= self.CHIAMATA_MAX_SEC:
+            motivo = "durata massima"
+        elif ora - self._in_linea_visto >= self.CHIAMATA_SENZA_NESSUNO_SEC:
+            motivo = "chi ha risposto non e' piu' in linea"
+        else:
+            return
+        LOG.warning("Chiamata chiusa: %s", motivo)
+        self._risposta_dal = self._in_linea_visto = 0.0
+        self.mqtt.publish_chiamata("terminata", "")
+        self._handle_chiamata("terminata")
+
+    def _manda_foto_visitatore(self, tentativi: int = 10) -> None:
+        """Foto di chi ha suonato, per la notifica sui telefoni.
+
+        Si aspetta la camera, poi un secondo perche' l'esposizione si assesti.
+        """
+        from modules import tv_frame
+        if self.sm.current not in ("calling", "conversation"):
+            return
+        if not tv_frame.ultimo():
+            if tentativi > 0:
+                Clock.schedule_once(
+                    lambda *_: self._manda_foto_visitatore(tentativi - 1), 0.5)
+            return
+
+        def _invia(*_):
+            foto = tv_frame.ultimo()
+            if foto and self.sm.current in ("calling", "conversation"):
+                self.mqtt.publish("videocitofono/visitatore/foto", foto, qos=0)
+                LOG.info("Foto del visitatore inviata (%d kB)", len(foto) // 1024)
+
+        Clock.schedule_once(_invia, 1.0)
 
     def _release_call_camera(self) -> None:
         """Ferma LiveKit e rilascia libcamera prima di riavviare go2rtc."""
@@ -1539,6 +1595,10 @@ class VideocitofonoApp(App):
                 if self.sm.current == "conversation":
                     LOG.info("responder_audio=on ma siamo in conversation, "
                              "audio gia' gestito li, skip controller standalone")
+                    return
+                if getattr(self.ctx, "lk_session", None) is not None:
+                    # Entrerebbe nella room con la stessa identita' e
+                    # butterebbe fuori la sessione della chiamata.
                     return
                 self.on_activity("responder_audio_on")
                 self.webrtc_audio.start()
@@ -2800,7 +2860,8 @@ class VideocitofonoApp(App):
             max_u = int(payload.get("max_uses", 1))
             scope = str(payload.get("scope", "porta"))
             rid, pin = gp.create(label=label, valid_hours=valid_h,
-                                 max_uses=max_u, scope=scope)
+                                 max_uses=max_u, scope=scope,
+                                 rifiuta=self.pin_manager.rifiuto)
             import time as _t
             exp_h = _t.strftime("%Y-%m-%d %H:%M",
                                 _t.localtime(_t.time() + valid_h * 3600))
@@ -2988,6 +3049,12 @@ class VideocitofonoApp(App):
                        or "timeout: nessun tag rilevato")
                 self.mqtt.publish_evento("nfc_enroll_error",
                                          {"error": err, "nome": nome})
+                return
+            if uid_casuale(uid):
+                self.mqtt.publish_evento("nfc_enroll_error", {
+                    "error": "e' un telefono: cambia codice a ogni lettura. "
+                             "Usa un badge o un portachiavi",
+                    "nome": nome})
                 return
             ok = self.nfc_lib.add(uid, nome, scope, label)
             self.mqtt.publish_evento(

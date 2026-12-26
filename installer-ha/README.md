@@ -124,6 +124,7 @@ Il pannello e Home Assistant si parlano su MQTT sotto il prefisso
 |---|---|---|
 | `cmd/...` | HA → pannello | comandi: apri, parla, risveglia, ricarica config |
 | `chiamata`, `apertura`, `evento` | pannello → HA | cosa è accaduto al cancello |
+| `visitatore/foto` | pannello → HA | foto JPEG di chi suona, per la notifica sui telefoni |
 | `responder/audio`, `responder/video`, `talkback/audio` | nei due versi | la conversazione |
 | `nfc/...`, `volti/...`, `guest_pins/...` | nei due versi | anagrafiche: badge, volti, PIN ospiti |
 | `health`, `status`, `logs`, `audit`, `anomaly` | pannello → HA | diagnostica e registro |

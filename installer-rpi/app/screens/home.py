@@ -182,7 +182,13 @@ class HomeScreen(BgScreen):
             # Non si accoda: al ritorno di HA la chiamata partirebbe da sola,
             # con il visitatore gia' avvisato e magari gia' entrato.
             LOG.warning("chiamata non disponibile (offline): %s", campanello_id)
-            self._avvisa_chiamata_assente()
+            self.offline_banner = "Chiamata non disponibile"
+            try:
+                self.app_ctx.record_event("call_unavailable", method="bell",
+                                          success=False)
+            except Exception:
+                pass
+            self.avvisa_chiamata("Chiamata non disponibile")
             return
         LOG.info("Chiamata campanello: %s (%s)", campanello_id, nominativo)
         self.app_ctx.activity_touch()
@@ -206,10 +212,10 @@ class HomeScreen(BgScreen):
         # conversation). Vedi main.py:_handle_chiamata.
         self.manager.current = "calling"
 
-    def _avvisa_chiamata_assente(self) -> None:
-        """Senza HA nessuno puo' rispondere: dirlo, e indicare come entrare."""
+    def avvisa_chiamata(self, titolo: str) -> None:
+        """Nessuno puo' rispondere, o nessuno ha risposto: dirlo, e indicare
+        come entrare."""
         self.app_ctx.activity_touch()
-        self.offline_banner = "Chiamata non disponibile"
         nomi = {"pin": "PIN", "face_recognition": "volto", "nfc": "badge"}
         attivi = [nomi[sec] for sec, _, _, _, _, d in self._ACCESS_METHODS
                   if self._is_method_enabled(sec, d)]
@@ -221,15 +227,10 @@ class HomeScreen(BgScreen):
             self.app_ctx.sound.play("error")
         except Exception:
             pass
-        try:
-            self.app_ctx.record_event("call_unavailable", method="bell",
-                                      success=False)
-        except Exception:
-            pass
         result = self.manager.get_screen("result")
         result.mostra_risultato(
             success=False,
-            titolo="Chiamata non disponibile",
+            titolo=titolo,
             dettaglio=f"Puoi entrare con {come}" if come else "Riprova tra poco",
         )
         self.manager.current = "result"

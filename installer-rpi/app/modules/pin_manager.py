@@ -78,13 +78,47 @@ def _cerca_pin(pin: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def pin_banale(pin: str) -> bool:
+    """1111, 1234, 4321, 1212: i primi che si provano."""
+    passi = {int(b) - int(a) for a, b in zip(pin, pin[1:])}
+    return passi in ({0}, {1}, {-1}) or pin == (pin[:2] * 4)[:len(pin)]
+
+
+def _rifiuto(pin: str, altri: List[Dict[str, Any]]) -> str:
+    """Perche' `pin` non si puo' assegnare, vuoto se va bene.
+
+    Il tastierino apre appena le cifre combaciano: un PIN che comincia con
+    quello di un altro aprirebbe a nome suo.
+    """
+    if pin_banale(pin):
+        return "PIN troppo facile da indovinare"
+    prove = [(pin[:n].encode(), u) for n in range(4, len(pin) + 1) for u in altri]
+    if any(_VERIFICA.map(lambda c: _pin_giusto(*c), prove)):
+        return "PIN gia' usato da un altro utente, o comincia come il suo"
+    return ""
+
+
 class PinManager:
-    """Verifica PIN + lockout incrementale."""
+    """Verifica PIN e blocco dopo troppi errori, piu' lungo a ogni ripetizione."""
+
+    BLOCCO_MAX_SEC = 3600
+    # Dopo tanto tempo senza errori si riparte da capo.
+    OBLIO_SEC = 6 * 3600
 
     def __init__(self, cfg_pin: Dict[str, Any]):
         self.cfg = cfg_pin
         self._failed_attempts = 0
         self._lockout_until = 0.0
+        self._blocchi = 0
+        self._ultimo_errore = 0.0
+
+    def rifiuto(self, pin: str) -> str:
+        """Perche' un nuovo PIN ospite non va bene, vuoto se va bene."""
+        return _rifiuto(pin, _load_users())
+
+    def registra_successo(self) -> None:
+        self._failed_attempts = 0
+        self._blocchi = 0
 
     @property
     def in_lockout(self) -> bool:
@@ -104,7 +138,7 @@ class PinManager:
             return None
         u = _cerca_pin(pin)
         if u is not None:
-            self._failed_attempts = 0
+            self.registra_successo()
             LOG.info("PIN valido per utente: %s", u.get("nome"))
             return u
         self._registra_fallimento()
@@ -123,7 +157,7 @@ class PinManager:
             return None
         u = _cerca_pin(pin)
         if u is not None:
-            self._failed_attempts = 0
+            self.registra_successo()
         return u
 
     def register_failure(self) -> None:
@@ -131,12 +165,18 @@ class PinManager:
         self._registra_fallimento()
 
     def _registra_fallimento(self) -> None:
+        # monotonic: senza rete l'orologio salta quando torna l'NTP.
+        ora = time.monotonic()
+        if ora - self._ultimo_errore > self.OBLIO_SEC:
+            self.registra_successo()
+        self._ultimo_errore = ora
         self._failed_attempts += 1
         max_t = self.cfg.get("max_tentativi", 5)
         if self._failed_attempts >= max_t:
-            secs = self.cfg.get("lockout_secondi", 300)
-            # monotonic: senza rete l'orologio salta quando torna l'NTP.
-            self._lockout_until = time.monotonic() + secs
+            base = self.cfg.get("lockout_secondi", 300)
+            secs = min(base * 2 ** self._blocchi, max(base, self.BLOCCO_MAX_SEC))
+            self._blocchi = min(self._blocchi + 1, 16)
+            self._lockout_until = ora + secs
             self._failed_attempts = 0
             LOG.warning("Lockout PIN attivato per %ds", secs)
 
@@ -166,16 +206,9 @@ class PinManager:
         if not pin or not pin.isdigit() or not (4 <= len(pin) <= 8):
             return {"ok": False, "msg": "PIN: 4-8 cifre numeriche"}
         users = _load_users()
-        # Verifica che il PIN non sia gia' usato da un altro utente.
-        try:
-            for u in users:
-                if u.get("nome") == nome:
-                    continue
-                if bcrypt.checkpw(pin.encode(), u["pin_hash"].encode()):
-                    return {"ok": False,
-                            "msg": "PIN gia' associato a un altro utente"}
-        except Exception:
-            pass
+        motivo = _rifiuto(pin, [u for u in users if u.get("nome") != nome])
+        if motivo:
+            return {"ok": False, "msg": motivo}
         pin_hash = bcrypt.hashpw(pin.encode(), bcrypt.gensalt()).decode()
         found = False
         for u in users:
@@ -248,15 +281,11 @@ class PinManager:
         if not pin or not pin.isdigit() or not (4 <= len(pin) <= 8):
             raise ValueError("PIN admin: 4-8 cifre")
         users = _load_users()
-        for u in users:
-            if u.get("ruolo") == "admin" or u.get("nome") == "admin":
-                continue
-            try:
-                usato = bcrypt.checkpw(pin.encode(), u["pin_hash"].encode())
-            except Exception:
-                usato = False
-            if usato:
-                raise ValueError("PIN gia' usato da un altro utente")
+        motivo = _rifiuto(pin, [
+            u for u in users
+            if u.get("ruolo") != "admin" and u.get("nome") != "admin"])
+        if motivo:
+            raise ValueError(motivo)
         pin_hash = bcrypt.hashpw(pin.encode(), bcrypt.gensalt()).decode()
         found = False
         for u in users:

@@ -181,6 +181,17 @@ class LiveKitSubscribeClient:
             "packet_loss": None,
         }
         self._stats_task: Any = None
+        # Chi parla con il visitatore: il primo che pubblica. Se rispondono in
+        # due nello stesso istante, l'altro non si sovrappone.
+        self._in_linea: list[str] = []
+
+    @property
+    def rispondente(self) -> str:
+        """Identita' di chi ha risposto, vuota se non c'e' nessuno."""
+        try:
+            return self._in_linea[0]
+        except IndexError:
+            return ""
 
     @property
     def active(self) -> bool:
@@ -348,8 +359,11 @@ class LiveKitSubscribeClient:
         def _on_track_subscribed(track: Any, publication: Any, participant: Any):
             LOG.info("livekit track subscribed kind=%s sid=%s from=%s",
                      track.kind, track.sid, participant.identity)
+            chi = participant.identity
             if track.kind == rtc.TrackKind.KIND_AUDIO:
-                asyncio.create_task(self._consume_audio(rtc, track))
+                if chi not in self._in_linea:
+                    self._in_linea.append(chi)
+                asyncio.create_task(self._consume_audio(rtc, track, chi))
             elif track.kind == rtc.TrackKind.KIND_VIDEO:
                 # Il consumer video parte sempre: legge i frame anche
                 # se _on_video e' None (drop dei frame, niente blit).
@@ -357,7 +371,24 @@ class LiveKitSubscribeClient:
                 # via set_on_video_frame, il flusso e' gia' decoded
                 # e il primo frame rendered avviene in <100ms invece
                 # che attendere keyframe successivi.
-                asyncio.create_task(self._consume_video(rtc, track))
+                asyncio.create_task(self._consume_video(rtc, track, chi))
+
+        def _via(chi: str) -> None:
+            if chi in self._in_linea:
+                era_lui = self.rispondente == chi
+                self._in_linea.remove(chi)
+                LOG.info("livekit: %s non e' piu' in linea", chi)
+                if era_lui and self._ab is not None:
+                    self._ab.stop_webrtc()
+
+        @room.on("track_unsubscribed")
+        def _on_track_unsubscribed(track: Any, publication: Any, participant: Any):
+            if track.kind == rtc.TrackKind.KIND_AUDIO:
+                _via(participant.identity)
+
+        @room.on("participant_disconnected")
+        def _on_participant_via(p: Any):
+            _via(p.identity)
 
         try:
             await room.connect(
@@ -391,6 +422,7 @@ class LiveKitSubscribeClient:
                 pass
             if self._room is room:
                 self._room = None
+            self._in_linea.clear()
 
     # ---------- publishers (opt-in) ----------
 
@@ -434,48 +466,22 @@ class LiveKitSubscribeClient:
             video_track = rtc.LocalVideoTrack.create_video_track(
                 "rpi-cam", self._video_source
             )
-            # simulcast=False: il publisher Python emette un solo layer.
-            # Con simulcast il SDK Python crea piu' SSRC (q+h) ma non li
-            # alimenta in modo simmetrico: il browser HA puo' ricevere
-            # qualche keyframe iniziale e poi bloccarsi quando RTCP
-            # richiede un layer mai effettivamente codificato. Forzando un
-            # solo stream il decoder Chrome resta sano per tutta la chiamata.
-            #
-            # video_codec=H264: simmetrico al fix lato browser. Chrome
-            # decodifica H264 in HW, e il publisher Python (libwebrtc
-            # nativo) usa OpenH264 / libavcodec con NEON sul Pi5: encode
-            # piu' leggero di VP8 a parita' di qualita'.
-            try:
-                pub_opts = rtc.TrackPublishOptions(
-                    source=rtc.TrackSource.SOURCE_CAMERA,
-                    video_encoding=rtc.VideoEncoding(
-                        max_framerate=self._pub_fps,
-                        max_bitrate=self._pub_bitrate,
-                    ),
-                    simulcast=False,
-                    video_codec=rtc.VideoCodec.H264,
-                )
-            except (TypeError, AttributeError):
-                # Fallback per SDK piu' vecchi senza video_codec o senza
-                # enum VideoCodec (es. livekit-rtc <1.0): negoziazione
-                # lasciata al server (probabile VP8 default).
-                try:
-                    pub_opts = rtc.TrackPublishOptions(
-                        source=rtc.TrackSource.SOURCE_CAMERA,
-                        video_encoding=rtc.VideoEncoding(
-                            max_framerate=self._pub_fps,
-                            max_bitrate=self._pub_bitrate,
-                        ),
-                        simulcast=False,
-                    )
-                except TypeError:
-                    pub_opts = rtc.TrackPublishOptions(
-                        source=rtc.TrackSource.SOURCE_CAMERA,
-                        video_encoding=rtc.VideoEncoding(
-                            max_framerate=self._pub_fps,
-                            max_bitrate=self._pub_bitrate,
-                        ),
-                    )
+            # Tre qualita' insieme (1080p, 360p, 180p): il server manda a ognuno
+            # quella che regge. Con una sola, un telefono su rete debole
+            # vedeva il video fermarsi. Costa circa l'8% di un core in piu'.
+            # Niente dynacast: riaccendere una qualita' spenta blocca
+            # l'immagine per un attimo.
+            # H264: Chrome lo decodifica in hardware e sul Pi l'encoder e' piu'
+            # leggero di VP8.
+            pub_opts = rtc.TrackPublishOptions(
+                source=rtc.TrackSource.SOURCE_CAMERA,
+                video_encoding=rtc.VideoEncoding(
+                    max_framerate=self._pub_fps,
+                    max_bitrate=self._pub_bitrate,
+                ),
+                simulcast=True,
+                video_codec=rtc.VideoCodec.H264,
+            )
             # Publish prima, poi capture: e' l'ordine del path chiamata
             # (che funziona). Catturare prima del publish fa encode di
             # frame che non partono, poi dopo il publish restano solo
@@ -881,7 +887,7 @@ class LiveKitSubscribeClient:
 
     # ---------- consumers ----------
 
-    async def _consume_audio(self, rtc, track) -> None:
+    async def _consume_audio(self, rtc, track, chi: str) -> None:
         """Consuma AudioFrame dalla track LiveKit, normalizza a s16/mono/48k
         e chiama feed_webrtc_pcm sul backchannel esistente.
 
@@ -899,6 +905,8 @@ class LiveKitSubscribeClient:
             async for evt in stream:
                 if self._stop_event.is_set():
                     break
+                if self.rispondente != chi:
+                    continue
                 frame = evt.frame
                 # frame.data e' memoryview di int16 little-endian, mono.
                 pcm_bytes = bytes(frame.data)
@@ -909,13 +917,14 @@ class LiveKitSubscribeClient:
         except Exception as e:
             LOG.info("livekit audio stream ended: %s", e)
         finally:
-            try:
-                ab.stop_webrtc()
-            except Exception:
-                pass
+            if self.rispondente in ("", chi):
+                try:
+                    ab.stop_webrtc()
+                except Exception:
+                    pass
             LOG.info("LiveKit audio consumer terminato")
 
-    async def _consume_video(self, rtc, track) -> None:
+    async def _consume_video(self, rtc, track, chi: str) -> None:
         """Consuma VideoFrame dalla track LiveKit, converte a RGB24 e
         chiama il callback `on_video_frame(rgb_bytes, w, h)`.
 
@@ -955,6 +964,8 @@ class LiveKitSubscribeClient:
                     continue
                 try:
                     cb = self._on_video
+                    if self.rispondente not in ("", chi):
+                        cb = None  # si vede solo chi si sente
                     if cb is None:
                         # Drop: nessun consumer attaccato (es. siamo in
                         # CallingScreen prima del rispondi). Lasciamo

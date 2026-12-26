@@ -9,6 +9,7 @@ from kivy.properties import BooleanProperty, NumericProperty, StringProperty
 
 from modules.greetings import build_greeting
 from modules.access_icons import resolve_access_icon
+from modules.nfc_reader import uid_casuale
 from .bg_screen import BgScreen
 
 LOG = logging.getLogger(__name__)
@@ -150,12 +151,14 @@ class NfcScreen(BgScreen):
         Clock.schedule_once(lambda *_: self._go_result_unknown(uid_s), 0)
 
     def _go_result_unknown(self, uid_s: str) -> None:
+        telefono = uid_casuale(uid_s)
         try:
             result = self.manager.get_screen("result")
             result.mostra_risultato(
                 success=False,
-                titolo="Tag NFC non riconosciuto",
-                dettaglio=self.dettaglio or "Avvicina un badge registrato",
+                titolo="Usa il badge" if telefono else "Tag NFC non riconosciuto",
+                dettaglio=("Il telefono non può essere usato come badge" if telefono
+                           else self.dettaglio or "Avvicina un badge registrato"),
                 image_source="assets/icons8-high-risk-500.png",
                 image_scale=0.50,
             )

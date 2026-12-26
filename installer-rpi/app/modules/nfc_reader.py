@@ -37,6 +37,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from .atomico import leggi_json, scrivi_testo
+
 LOG = logging.getLogger(__name__)
 
 # Bug USB BCM: attesa ~1 s o ~3 s tra close e open ritarda il primo byte
@@ -62,6 +64,12 @@ DEFAULT_DEVICE_CANDIDATES = (
     "i2c:10:0x24",
     "usb",
 )
+
+
+def uid_casuale(uid: str) -> bool:
+    """True per gli UID che cambiano a ogni lettura (ISO 14443-3: 4 byte che
+    iniziano con 08). Li usano i telefoni: non identificano nessuno."""
+    return len(uid or "") == 8 and uid.lower().startswith("08")
 
 
 def _uart_dev_from_nfcpy(path: str) -> Optional[str]:
@@ -273,6 +281,7 @@ class NfcReader:
         self._last_uid: Optional[str] = None
         self._last_uid_ts: float = 0.0
         # Per enroll one-shot
+        self._iscrivendo = False
         self._enroll_event = threading.Event()
         self._enroll_uid: Optional[str] = None
         self._available: Optional[bool] = None
@@ -410,8 +419,12 @@ class NfcReader:
             return None
         self._enroll_event.clear()
         self._enroll_uid = None
-        if self._enroll_event.wait(timeout=timeout_sec):
-            return self._enroll_uid
+        self._iscrivendo = True
+        try:
+            if self._enroll_event.wait(timeout=timeout_sec):
+                return self._enroll_uid
+        finally:
+            self._iscrivendo = False
         self._last_error = "timeout: nessun tag rilevato"
         return None
 
@@ -424,17 +437,21 @@ class NfcReader:
             uid = ""
         if not uid:
             return False
-        now = time.time()
-        # Soddisfa enroll one-shot
-        if not self._enroll_event.is_set():
-            self._enroll_uid = uid
-            self._enroll_event.set()
-        # Debounce sullo stesso UID
-        if (uid == self._last_uid
-                and (now - self._last_uid_ts) < self.cooldown_sec):
-            return False
+        now = time.monotonic()
+        # L'attesa riparte a ogni lettura: un badge lasciato appoggiato al
+        # lettore vale una volta sola.
+        ripetuto = (uid == self._last_uid
+                    and (now - self._last_uid_ts) < self.cooldown_sec)
         self._last_uid = uid
         self._last_uid_ts = now
+        if self._iscrivendo:
+            # Il badge da registrare non deve anche aprire o dare errore.
+            if not self._enroll_event.is_set():
+                self._enroll_uid = uid
+                self._enroll_event.set()
+            return False
+        if ripetuto:
+            return False
         LOG.info("NFC tag: %s", uid)
         if self.on_tag:
             try:
@@ -578,24 +595,13 @@ class NfcLibrary:
 
     def _load(self) -> None:
         with self._lock:
-            try:
-                if os.path.exists(self.path):
-                    with open(self.path, "r", encoding="utf-8") as f:
-                        self._data = json.load(f) or {}
-                else:
-                    self._data = {}
-            except Exception as e:
-                LOG.warning("nfc lib load err: %s", e)
-                self._data = {}
+            self._data = leggi_json(self.path, dict) or {}
 
     def _save(self) -> None:
         with self._lock:
             try:
-                os.makedirs(os.path.dirname(self.path), exist_ok=True)
-                tmp = self.path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(self._data, f, ensure_ascii=False, indent=2)
-                os.replace(tmp, self.path)
+                scrivi_testo(self.path, json.dumps(
+                    self._data, ensure_ascii=False, indent=2))
             except Exception as e:
                 LOG.error("nfc lib save err: %s", e)
 
