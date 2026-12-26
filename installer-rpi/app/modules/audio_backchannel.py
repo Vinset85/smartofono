@@ -70,7 +70,7 @@ class AudioBackchannel:
         # default (ec_source). Idle = livello operativo normale,
         # ducked = livello molto basso (mic quasi muto) durante playback.
         self._mic_source = cfg.get("mic_source", "ec_source")
-        self._mic_vol_idle = int(cfg.get("mic_volume_idle_pct", 110))
+        self._mic_vol_idle = int(cfg.get("mic_volume_idle_pct", 135))
         self._mic_vol_ducked = int(cfg.get("mic_volume_ducked_pct", 25))
         self._has_pactl = shutil.which("pactl") is not None
         self._mic_ducked = False

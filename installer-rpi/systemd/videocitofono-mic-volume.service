@@ -50,11 +50,11 @@ ExecStart=/bin/sh -c '\
     [ "$(pactl get-default-sink)"   = "ec_sink"   ] && \
     [ "$(pactl get-default-source)" = "ec_source" ] && break; \
   done; \
-  pactl set-source-volume "$SRC"     100%; \
+  pactl set-source-volume "$SRC"     140%; \
   pactl set-source-mute   "$SRC"     0; \
   pactl set-sink-volume   "$SINK"    100%; \
   pactl set-sink-mute     "$SINK"    0; \
-  pactl set-source-volume ec_source  110%; \
+  pactl set-source-volume ec_source  135%; \
   pactl set-source-mute   ec_source  0; \
   pactl set-sink-volume   ec_sink    100%; \
   pactl set-sink-mute     ec_sink    0 \

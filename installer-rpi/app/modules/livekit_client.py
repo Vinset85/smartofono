@@ -173,7 +173,7 @@ class LiveKitSubscribeClient:
         self._video_source: Any = None   # rtc.VideoSource
         # Guadagno uplink: 4x a riposo (MEMS VoiceHat debole). Mentre HA
         # parla scende per non rimandare l'eco residua dell'AEC.
-        self._mic_gain = 3.0
+        self._mic_gain = 4.5
         self._stats_lock = threading.Lock()
         self._call_stats: dict[str, Any] = {
             "connection_quality": "unknown",
@@ -621,7 +621,7 @@ class LiveKitSubscribeClient:
         mono = np.zeros(chunk_samples, dtype=np.int16)
         # Soglia RMS del PCM HA: sotto = silenzio/rumore, sopra = sta parlando.
         far_end_rms_th = 500.0
-        gain_idle = 3.0
+        gain_idle = 4.5
         gain_echo = 0.25
         try:
             while not self._stop_event.is_set():
