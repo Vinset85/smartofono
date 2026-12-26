@@ -88,7 +88,7 @@ class AudioBackchannel:
         #   alimiter 0.97    : safety clip leggero, evita transient hard-clip
         self._eq_filter = cfg.get(
             "talkback_filter",
-            "highpass=f=100,lowpass=f=7500,volume=0.3,alimiter=limit=0.97"
+            "highpass=f=100,equalizer=f=2500:t=q:w=1.2:g=2,lowpass=f=7500,volume=0.3,alimiter=limit=0.97"
         )
         # Buffer PulseAudio output: tenuto BASSO (60ms) per evitare
         # latency creep. aiortc consegna AudioFrame in burst (specie

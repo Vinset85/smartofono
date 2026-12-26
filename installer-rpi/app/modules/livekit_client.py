@@ -173,7 +173,7 @@ class LiveKitSubscribeClient:
         self._video_source: Any = None   # rtc.VideoSource
         # Guadagno uplink: 4x a riposo (MEMS VoiceHat debole). Mentre HA
         # parla scende per non rimandare l'eco residua dell'AEC.
-        self._mic_gain = 4.0
+        self._mic_gain = 3.0
         self._stats_lock = threading.Lock()
         self._call_stats: dict[str, Any] = {
             "connection_quality": "unknown",
@@ -544,13 +544,29 @@ class LiveKitSubscribeClient:
         stereo: sul VoiceHat il MEMS e' sul canale destro.
         Ogni 20ms = 960 samples @ 48kHz.
         """
+        import shutil
         import subprocess
         chunk_samples = 48000 // 50  # 960
         chunk_bytes_mono = chunk_samples * 2
         chunk_bytes_stereo = chunk_samples * 4
-        # period 480 frame (10ms) e buffer 1920 frame (40ms) = latenza
-        # intrinseca arecord 40ms invece dei 200-500ms di default ALSA.
+        # Preferisce parec diretto su PipeWire (latenza 20ms senza ponte ALSA).
+        # Fallback su arecord se parec manca o il device non e' "pulse:...".
+        use_parec = (
+            self._mic_device.startswith("pulse:")
+            and bool(shutil.which("parec"))
+        )
+
         def _cmd(channels: int) -> list[str]:
+            if use_parec:
+                dev = self._mic_device.split(":", 1)[1]
+                return [
+                    "parec",
+                    f"--device={dev}",
+                    "--rate=48000",
+                    f"--channels={channels}",
+                    "--format=s16le",
+                    "--latency-msec=20",
+                ]
             return [
                 "arecord", "-q",
                 "-D", self._mic_device,
@@ -564,6 +580,7 @@ class LiveKitSubscribeClient:
 
         channels = 1
         chunk_bytes = chunk_bytes_mono
+        tool_name = "parec" if use_parec else "arecord"
         try:
             self._mic_proc = subprocess.Popen(
                 _cmd(1),
@@ -572,15 +589,15 @@ class LiveKitSubscribeClient:
                 bufsize=0,
             )
         except FileNotFoundError:
-            LOG.warning("arecord non installato, mic publish off")
+            LOG.warning("%s non installato, mic publish off", tool_name)
             return
         except Exception as e:
-            LOG.warning("arecord spawn err: %s", e)
+            LOG.warning("%s spawn err: %s", tool_name, e)
             return
-        # Se ec_source e' ancora stereo, arecord -c 1 muore subito.
+        # Se ec_source e' ancora stereo, mono muore subito.
         await asyncio.sleep(0.15)
         if self._mic_proc.poll() is not None:
-            LOG.info("arecord mono fallito, fallback stereo (canale R)")
+            LOG.info("%s mono fallito, fallback stereo (canale R)", tool_name)
             try:
                 self._mic_proc = subprocess.Popen(
                     _cmd(2),
@@ -591,11 +608,11 @@ class LiveKitSubscribeClient:
                 channels = 2
                 chunk_bytes = chunk_bytes_stereo
             except Exception as e:
-                LOG.warning("arecord stereo spawn err: %s", e)
+                LOG.warning("%s stereo spawn err: %s", tool_name, e)
                 return
         LOG.info(
-            "mic capture loop avviato (device=%s 48k %s)",
-            self._mic_device, "mono" if channels == 1 else "stereo-R",
+            "mic capture loop avviato (%s device=%s 48k %s)",
+            tool_name, self._mic_device, "mono" if channels == 1 else "stereo-R",
         )
         loop = asyncio.get_event_loop()
         n_read = 0
@@ -604,7 +621,7 @@ class LiveKitSubscribeClient:
         mono = np.zeros(chunk_samples, dtype=np.int16)
         # Soglia RMS del PCM HA: sotto = silenzio/rumore, sopra = sta parlando.
         far_end_rms_th = 500.0
-        gain_idle = 4.0
+        gain_idle = 3.0
         gain_echo = 0.25
         try:
             while not self._stop_event.is_set():
@@ -612,7 +629,7 @@ class LiveKitSubscribeClient:
                     None, self._mic_proc.stdout.read, chunk_bytes
                 )
                 if not data:
-                    LOG.warning("mic arecord stdout EOF: pipe chiusa (mic morto?)")
+                    LOG.warning("mic %s stdout EOF: pipe chiusa (mic morto?)", tool_name)
                     break
                 n_read += 1
                 if len(data) < chunk_bytes:
@@ -627,9 +644,10 @@ class LiveKitSubscribeClient:
                     target = gain_echo if pb >= far_end_rms_th else gain_idle
                     alpha = 0.45 if target < self._mic_gain else 0.06
                     self._mic_gain += (target - self._mic_gain) * alpha
-                    mono = samples.astype(np.int32) * self._mic_gain
-                    np.clip(mono, -32768, 32767, out=mono)
-                    mono = mono.astype(np.int16)
+                    # Limiter morbido (tanh) al posto del taglio secco:
+                    # evita distorsione quando chi parla e' vicino al pannello.
+                    norm = (samples.astype(np.float32) / 32768.0) * self._mic_gain
+                    mono = (np.tanh(norm) * 32767.0).astype(np.int16)
                     frame = rtc.AudioFrame.create(48000, 1, chunk_samples)
                     np_view = np.frombuffer(frame.data, dtype=np.int16)
                     np_view[:] = mono
