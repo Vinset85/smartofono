@@ -623,6 +623,11 @@ class LiveKitSubscribeClient:
         far_end_rms_th = 500.0
         gain_idle = 4.5
         gain_echo = 0.25
+        # Noise gate morbido sul mic raw: attenua il soffio nei silenzi
+        # senza tagliare l'attacco delle parole (attacco rapido, rilascio dolce).
+        gate_rms_th = 120.0
+        gate_floor = 0.15
+        gate_gain = 1.0
         try:
             while not self._stop_event.is_set():
                 data = await loop.run_in_executor(
@@ -644,9 +649,14 @@ class LiveKitSubscribeClient:
                     target = gain_echo if pb >= far_end_rms_th else gain_idle
                     alpha = 0.45 if target < self._mic_gain else 0.06
                     self._mic_gain += (target - self._mic_gain) * alpha
+                    raw_f = samples.astype(np.float32)
+                    raw_rms = float(np.sqrt(np.mean(raw_f * raw_f))) if raw_f.size else 0.0
+                    gate_target = 1.0 if raw_rms >= gate_rms_th else gate_floor
+                    gate_alpha = 0.65 if gate_target > gate_gain else 0.08
+                    gate_gain += (gate_target - gate_gain) * gate_alpha
                     # Limiter morbido (tanh) al posto del taglio secco:
                     # evita distorsione quando chi parla e' vicino al pannello.
-                    norm = (samples.astype(np.float32) / 32768.0) * self._mic_gain
+                    norm = (raw_f / 32768.0) * (self._mic_gain * gate_gain)
                     mono = (np.tanh(norm) * 32767.0).astype(np.int16)
                     frame = rtc.AudioFrame.create(48000, 1, chunk_samples)
                     np_view = np.frombuffer(frame.data, dtype=np.int16)
