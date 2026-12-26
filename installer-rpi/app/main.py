@@ -404,6 +404,8 @@ class VideocitofonoApp(App):
         # ---- Auto face recognition (motion-triggered, opzionale) ----
         try:
             from modules.auto_face import AutoFaceScanner
+            from modules.liveness import precarica
+            precarica()
             self.auto_face = AutoFaceScanner(
                 self,
                 cfg=(self.cfg.get("face_recognition") or {}).get(

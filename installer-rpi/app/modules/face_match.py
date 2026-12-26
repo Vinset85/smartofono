@@ -1,7 +1,8 @@
 """Logica matching condivisa: aggregazione per-utente, margin, borderline."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from collections import Counter
+from typing import Any, Dict, Iterable, List, Optional
 
 
 def user_min_distances(dists: List[float], labels: List[str]) -> Dict[str, float]:
@@ -12,6 +13,17 @@ def user_min_distances(dists: List[float], labels: List[str]) -> Dict[str, float
         if cur is None or d < cur:
             out[name] = float(d)
     return out
+
+
+def vincitore(voti: Iterable[Optional[str]], richiesti: int,
+              vantaggio: int) -> str:
+    """Nome con almeno `richiesti` voti e `vantaggio` sul secondo, o ""."""
+    primi = Counter(v for v in voti if v).most_common(2)
+    if not primi or primi[0][1] < richiesti:
+        return ""
+    if len(primi) > 1 and primi[0][1] - primi[1][1] < vantaggio:
+        return ""
+    return primi[0][0]
 
 
 def decide_match(

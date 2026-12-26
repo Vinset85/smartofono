@@ -373,6 +373,128 @@ def test_rele_impulsi_sovrapposti():
     assert eventi[2][0] - eventi[1][0] >= 0.19  # il secondo dura per intero
 
 
+class _VoltoFinto:
+    """Motore finto: `chi` e' il nome riconosciuto, "?" ignoto, None nessuno."""
+    can_locate = True
+
+    def __init__(self):
+        self.chi, self.box = None, (100, 100, 200, 240)
+
+    def locate(self, rgb, vicino=None):
+        return self.box if self.chi else None
+
+    def scan_frame(self, rgb, vicino=None):
+        if not self.chi:
+            return None
+        if self.chi == "?":
+            return {"match": False, "bbox": self.box}
+        return {"match": True, "nome": self.chi, "distance": 0.1,
+                "margin": 0.9, "bbox": self.box}
+
+
+def _verificatore():
+    from modules import face_verify
+    v = _VoltoFinto()
+    ver = face_verify.FaceVerifier(v, {}, True, 5.0)
+    ver.ear = 0.30
+    ver.liveness._leggi = lambda rgb, box: (ver.ear, box, None)
+    ver.liveness.is_supported = lambda: True
+    ver.t = 100.0
+
+    def avanti(sec, ear=0.30):
+        ver.ear = ear
+        for _ in range(max(1, round(sec / 0.05))):
+            ver.t += 0.05
+            ver.frame(None, ver.t)
+        return ver.stato
+    return v, ver, avanti
+
+
+def test_volto_apre_solo_con_battito():
+    if _manca("numpy"):
+        return
+    v, ver, avanti = _verificatore()
+    v.chi = "Anna"
+    assert avanti(6) == "battito"      # somiglianza altissima ma nessun battito
+    avanti(0.15, 0.10)
+    assert avanti(0.3) == "ok"
+    assert ver.match["nome"] == "Anna"
+
+
+def test_volto_battito_di_un_altro_non_vale():
+    if _manca("numpy"):
+        return
+    v, ver, avanti = _verificatore()
+    v.chi = "Bruno"
+    avanti(1)
+    avanti(0.15, 0.10)
+    assert avanti(0.3) == "ok"
+    v.chi = "Anna"                      # stesso posto, altra persona
+    assert avanti(2) == "battito" and ver.match["nome"] == "Anna"
+    avanti(0.15, 0.10)
+    v.box = (400, 100, 500, 240)        # il volto salta altrove
+    assert avanti(2) == "battito"
+    avanti(0.15, 0.10)
+    v.chi = None
+    assert avanti(1.5) == "nessuno"     # se ne va e torna: si ricomincia
+    v.chi = "Anna"
+    assert avanti(2) == "battito"
+    v.chi = "?"
+    assert avanti(1) == "sconosciuto"
+
+
+def test_volto_senza_rilevatore_non_apre():
+    if _manca("numpy"):
+        return
+    v, ver, avanti = _verificatore()
+    ver.liveness.is_supported = lambda: False
+    v.chi = "Anna"
+    assert avanti(3) == "non_disponibile"
+
+
+def test_battito_foto_inclinata_non_vale():
+    if _manca("numpy"):
+        return
+    from modules.liveness import LivenessChecker
+    for passo in (0.5, 2, 6):
+        lv, t = LivenessChecker(), 0.0
+        import math
+        for g in [x * passo for x in range(int(75 / passo))]:
+            k = math.cos(math.radians(g))   # si accorciano occhi e volto insieme
+            t += 0.05
+            lv.osserva(0.31 * k, (100, 100, 200, 100 + 140 * k), t)
+        assert lv.ear_min < 0.14 and not lv.is_alive(), passo
+    lv = LivenessChecker()
+    lv.osserva(0.31, (100, 100, 200, 240), 0)
+    lv.osserva(0.10, (100, 100, 200, 240), 5)   # troppo tardi: altra foto
+    assert not lv.is_alive()
+
+
+def test_battito_dito_davanti_agli_occhi_non_vale():
+    if _manca("numpy"):
+        return
+    import numpy as np
+    from modules.liveness import LivenessChecker
+    box = (100, 100, 200, 240)
+    volto = np.random.default_rng(1).normal(120, 30, (80, 64)).astype("float32")
+    chiusi = volto.copy()
+    chiusi[28:40, 10:24] = chiusi[28:40, 41:55] = 110   # solo le palpebre
+    dito = volto.copy()
+    dito[28:40] = 110                                   # copre anche il naso
+    for secondo, atteso in ((chiusi, True), (dito, False)):
+        lv = LivenessChecker()
+        lv.osserva(0.31, box, 0.0, volto)
+        lv.osserva(0.10, box, 0.1, secondo)
+        assert lv.is_alive() is atteso
+
+
+def test_volto_vincitore():
+    from modules.face_match import vincitore
+    assert vincitore(["a", "a", "a", None, "b"], 3, 2) == "a"
+    assert vincitore(["a", "a", "a", "b", "b"], 3, 2) == ""
+    assert vincitore(["a", "a", None], 3, 2) == "" and vincitore([], 1, 0) == ""
+
+
 def test_volti_nomi_ed_esiti():
     if _manca("numpy"):
         return

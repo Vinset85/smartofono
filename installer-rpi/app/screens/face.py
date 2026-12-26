@@ -1,17 +1,16 @@
 """Schermata Riconoscimento Facciale.
 
 Funzionalita':
-- Apre dedicata picamera2 a 640x480@10fps SOLO mentre lo schermo e' attivo
+- Apre dedicata picamera2 a 640x480 SOLO mentre lo schermo e' attivo
   (al cambio screen la camera viene rilasciata cosi' LiveKit/motion possono
   riusarla senza conflitti).
 - Mostra il preview della camera sotto un overlay AR: sagoma ovale per
   centrare il volto + linea di scansione orizzontale animata + 4 corner
   brackets stile fotocamera AR.
-- Esegue il riconoscimento via FaceRecognizer (modulo
-  face_recognition + dlib) in un thread di background a ~3 Hz, cosi' il
-  rendering UI resta fluido.
-- Al raggiungimento di N frame consecutivi della stessa persona apre la
-  porta e mostra la schermata 'Porta aperta' con saluto personalizzato.
+- Verifica il volto (`modules/face_verify`) in un thread di background, cosi'
+  il rendering UI resta fluido.
+- Quando la persona e' riconosciuta e ha battuto le ciglia apre la porta e
+  mostra la schermata 'Porta aperta' con saluto personalizzato.
 """
 from __future__ import annotations
 
@@ -19,7 +18,6 @@ import logging
 import threading
 import math
 import time
-from collections import Counter, deque
 from typing import Optional
 
 from kivy.animation import Animation
@@ -30,14 +28,15 @@ from kivy.properties import BooleanProperty, NumericProperty, StringProperty
 from kivy.uix.widget import Widget
 
 from .bg_screen import BgScreen
+from modules import face_verify as fv
 from modules.greetings import build_greeting
 
 LOG = logging.getLogger(__name__)
 
 _PREVIEW_W = 640
 _PREVIEW_H = 480
-_PREVIEW_FPS = 10.0
-_SCAN_HZ = 5.0  # frequenza tentativi recognition (CPU-bound)
+_PREVIEW_FPS = 20.0  # il massimo della camera in modo "face"
+_SCAN_HZ = 5.0  # riconoscimenti al secondo (gli occhi si leggono su ogni frame)
 
 
 class FaceMeshOverlay(Widget):
@@ -119,7 +118,6 @@ class FaceScreen(BgScreen):
         self.app_ctx = app_ctx
         self._t0 = 0.0
         self._preview_ev = None
-        self._scan_ev = None
         self._timeout_ev = None
         self._phase_anim: Optional[Animation] = None
         # Camera capture in thread proprio (snapshot piu' recente esposto)
@@ -128,40 +126,14 @@ class FaceScreen(BgScreen):
         self._cap_lock = threading.Lock()
         self._latest_frame = None  # numpy BGR
         self._submitting = False
-        # Multi-frame voting: deque degli ultimi N risultati (nome | None).
-        cfg = (self.app_ctx.config.get("face_recognition", {}) or {})
-        self._vote_window = int(cfg.get("vote_window", 5))
-        self._vote_required = int(cfg.get("vote_required", 3))
-        self._vote_min_lead = int(cfg.get("vote_min_lead", 2))
-        self._votes = deque(maxlen=max(1, self._vote_window))
-        self._last_match: Optional[dict] = None
+        self._verificatore: Optional[fv.FaceVerifier] = None
+        self._scan_stop = threading.Event()
         self._borderline_logged = False
-        # Anti-spoofing (blink detection EAR). Se dlib o predictor mancano
-        # e liveness e' richiesto, il match viene rifiutato in face.py.
-        self._liveness = None
-        self._liveness_required = bool(cfg.get("liveness_enabled", True))
-        self._min_blinks = int(cfg.get("liveness_min_blinks", 1))
-        self._init_liveness_checker(cfg)
-        self._consec_unknown = 0  # frame consecutivi con volto ma non riconosciuto
+        self._consec_unknown = 0  # riconoscimenti di fila con volto sconosciuto
+        self._avviso_fisso = ""
         self._cam_ready_ev = None
         self._preview_tex = None
         self._startup_pulse_anim: Optional[Animation] = None
-
-    def _init_liveness_checker(self, cfg: dict | None = None) -> None:
-        cfg = cfg or (self.app_ctx.config.get("face_recognition", {}) or {})
-        if not self._liveness_required:
-            self._liveness = None
-            return
-        try:
-            from modules.liveness import LivenessChecker
-            self._liveness = LivenessChecker(
-                ear_threshold=float(cfg.get("liveness_ear", 0.18)),
-                consec_frames=int(cfg.get("liveness_consec", 1)),
-                min_blinks=self._min_blinks,
-            )
-        except Exception as _e:
-            LOG.debug("liveness init err: %s", _e)
-            self._liveness = None
 
     # --------------------------- lifecycle ---------------------------------
 
@@ -176,25 +148,9 @@ class FaceScreen(BgScreen):
         self._t0 = time.time()
         self._submitting = False
         self._latest_frame = None
-        self._votes.clear()
-        self._last_match = None
+        self._avviso_fisso = ""
         self._consec_unknown = 0
         self._borderline_logged = False
-        # Rileggo cfg live per supportare toggle liveness/voting da HA
-        cfg = (self.app_ctx.config.get("face_recognition", {}) or {})
-        try:
-            self._liveness_required = bool(cfg.get("liveness_enabled", True))
-            self._min_blinks = int(cfg.get("liveness_min_blinks", 1))
-            self._vote_required = int(cfg.get("vote_required", 3))
-            self._vote_min_lead = int(cfg.get("vote_min_lead", 2))
-        except Exception:
-            pass
-        self._init_liveness_checker(cfg)
-        if self._liveness is not None:
-            try:
-                self._liveness.reset()
-            except Exception:
-                pass
         # Prep camera in thread (non bloccare UI: motion.stop/go2rtc erano ~2-3s).
         if self._cam_ready_ev:
             self._cam_ready_ev.cancel()
@@ -203,8 +159,7 @@ class FaceScreen(BgScreen):
         self._start_scan_animation()
         # UI texture refresh @ 30Hz (light)
         self._preview_ev = Clock.schedule_interval(self._refresh_preview, 1 / 30.0)
-        # Recognition tick @ _SCAN_HZ (CPU-heavy: HOG + encoding)
-        self._scan_ev = Clock.schedule_interval(self._scan_tick, 1 / _SCAN_HZ)
+        self._start_verifica()
         # Timeout assoluto (bloc se nessun match)
         cfg = self.app_ctx.config.get("face_recognition", {}) or {}
         timeout = float(cfg.get("timeout_sec", 18))
@@ -234,9 +189,7 @@ class FaceScreen(BgScreen):
         if self._preview_ev:
             self._preview_ev.cancel()
             self._preview_ev = None
-        if self._scan_ev:
-            self._scan_ev.cancel()
-            self._scan_ev = None
+        self._scan_stop.set()
         if self._timeout_ev:
             self._timeout_ev.cancel()
             self._timeout_ev = None
@@ -273,7 +226,7 @@ class FaceScreen(BgScreen):
 
     def _capture_loop(self) -> None:
         """Loop di cattura: usa il singleton PicamSession in modo 'face'
-        (640x480 RGB888 @ 10fps). Il singleton e' gia' aperto in modo
+        (640x480 RGB888). Il singleton e' gia' aperto in modo
         'motion' ed esegue solo uno switch_mode (stop/configure/start
         sulla stessa istanza Picamera2): zero close/reopen, zero rischio
         di libcamera stuck.
@@ -311,7 +264,7 @@ class FaceScreen(BgScreen):
         # _on_camera_ready) e' realmente fresco, e l'utente non rivede il
         # frame stale. ~0.7s di frame scartati = anche durata minima
         # percepibile della cover "Avvio riconoscimento facciale".
-        warmup_left = max(3, int(_PREVIEW_FPS * 0.7))
+        pronto = time.time() + 0.7
         try:
             while self._cap_stop and not self._cap_stop.is_set():
                 t0 = time.time()
@@ -321,9 +274,7 @@ class FaceScreen(BgScreen):
                 # (cfr. doc Picamera2: "RGB888 array returned in BGR
                 # order"). Quindi il frame e' GIA' BGR.
                 if arr is not None:
-                    if warmup_left > 0:
-                        warmup_left -= 1
-                    else:
+                    if t0 >= pronto:
                         with self._cap_lock:
                             self._latest_frame = arr.copy()
                 wait = max(0.0, period - (time.time() - t0))
@@ -393,7 +344,7 @@ class FaceScreen(BgScreen):
             return
         self.cam_ready = True
         self._stop_startup_pulse()
-        self.stato = "Inquadra il volto"
+        self.stato = self._avviso_fisso or "Inquadra il volto"
         prev = self.ids.get("cam_preview")
         ov = self.ids.get("face_overlay")
         startup = self.ids.get("cam_startup")
@@ -451,153 +402,89 @@ class FaceScreen(BgScreen):
 
     # --------------------------- recognition -------------------------------
 
-    def _scan_tick(self, *_):
-        if self._submitting:
-            return
-        # Scan in thread pool style: spawn one-shot thread per tick.
-        # Evita di bloccare il main loop di Kivy con HOG+encoding (~150ms).
-        with self._cap_lock:
-            frame = None if self._latest_frame is None else self._latest_frame.copy()
-        if frame is None:
-            return
-        threading.Thread(target=self._scan_worker, args=(frame,), name="face-scan", daemon=True).start()
-
-    def _scan_worker(self, frame_bgr) -> None:
+    def _start_verifica(self) -> None:
         face = self.app_ctx.face
-        is_avail = (face is not None and (
-            getattr(face, "is_available", lambda: False)() or
-            getattr(face, "engine_name", "") in ("arcface", "dlib")
-        ))
-        if not is_avail:
-            Clock.schedule_once(lambda *_: setattr(self, "stato", "Riconoscimento non configurato"), 0)
+        if getattr(face, "engine_name", "disabled") not in ("arcface", "dlib"):
+            self._avviso_fisso = "Riconoscimento non configurato"
             return
-        # Liveness (blink) — l'EAR si calcola su grayscale dell'RGB, ma
-        # accetta anche BGR rifiutando solo il colore. Pass-through.
-        try:
-            if self._liveness is not None:
-                # convert bgr -> rgb best-effort
-                try:
-                    import cv2
-                    rgb_for_eye = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-                except Exception:
-                    rgb_for_eye = frame_bgr[..., ::-1]
-                self._liveness.update(rgb_for_eye)
-        except Exception:
-            pass
-        try:
-            import cv2
-            rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        except Exception:
-            rgb = frame_bgr[..., ::-1]
-        try:
-            match = face.scan_frame(rgb)
-        except Exception as e:
-            LOG.warning("scan_frame err: %s", e)
-            return
-        # Embedding (solo se ArcFace) per unknown tracking.
-        emb = None
-        try:
-            if hasattr(face, "encode_frame"):
-                # encode_frame si aspetta RGB
-                try:
-                    import cv2
-                    rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-                except Exception:
-                    rgb = frame_bgr[..., ::-1]
-                emb = face.encode_frame(rgb)
-        except Exception:
-            emb = None
-        Clock.schedule_once(lambda *_: self._on_scan_result(match, frame_bgr, emb), 0)
-
-    def _on_scan_result(self, match, frame_bgr=None, emb=None) -> None:
         cfg = self.app_ctx.config.get("face_recognition", {}) or {}
-        # match dict possibilita':
-        #   None                                 -> nessun volto
-        #   {"match": True, "nome": ..., ...}    -> match (ArcFace)
-        #   {"match": False, "best_user": ...}   -> volto presente, no match (ArcFace)
-        #   {"nome": ..., ...}                   -> match (engine dlib legacy)
-        is_match = bool(match) and (match.get("match") is not False) and ("nome" in match)
-        face_present = bool(match) or emb is not None
+        ver = fv.FaceVerifier(face, cfg, bool(cfg.get("liveness_enabled", True)),
+                              _SCAN_HZ)
+        self._verificatore = ver
+        self._scan_stop = threading.Event()
+        threading.Thread(target=self._verifica_loop, args=(ver, self._scan_stop),
+                         name="face-scan", daemon=True).start()
 
+    def _verifica_loop(self, ver, stop) -> None:
+        """Analizza ogni frame nuovo, uno alla volta."""
+        ultimo = None
+        while not stop.is_set():
+            with self._cap_lock:
+                frame = self._latest_frame
+            if frame is None or frame is ultimo:
+                stop.wait(0.01)
+                continue
+            ultimo = frame
+            try:
+                if not ver.frame(frame[..., ::-1].copy()):
+                    continue
+            except Exception as e:
+                LOG.warning("verifica volto err: %s", e)
+                stop.wait(0.2)
+                continue
+            Clock.schedule_once(
+                lambda *_, s=ver.stato, m=ver.match, f=frame:
+                self._on_esito(ver, stop, s, m, f), 0)
+
+    def _on_esito(self, ver, stop, stato, match, frame_bgr) -> None:
+        # Un esito rimasto in coda dopo l'uscita dalla schermata non deve aprire.
+        if (stop.is_set() or self._submitting
+                or self.manager is None or self.manager.current != self.name):
+            return
+        self.face_detected = stato != fv.NESSUNO
         if match and match.get("borderline") and not self._borderline_logged:
             self._log_borderline(match)
+        self._consec_unknown = (
+            self._consec_unknown + 1 if stato == fv.SCONOSCIUTO else 0)
 
-        # ---- voting -------------------------------------------------------
-        if is_match:
-            self._votes.append(match.get("nome"))
-            self._last_match = match
-        else:
-            # Sentinel None per voto "non match" (mantiene la finestra mobile).
-            self._votes.append(None)
-            if face_present:
-                self._consec_unknown += 1
-            else:
-                self._consec_unknown = 0
-
-        if is_match:
-            conteggi = Counter(v for v in self._votes if v).most_common(2)
-            top_count = conteggi[0][1] if conteggi else 0
-            nome = match.get("nome", "?")
-            self.face_detected = True
-            self.stato = f"Identificato {nome.replace('_',' ')}"
-            # Health hook
-            try:
-                if self.app_ctx.health is not None:
-                    self.app_ctx.health.mark_face_match()
-            except Exception:
-                pass
-            # Soglia voto + liveness + dominanza sul secondo candidato
-            if top_count >= self._vote_required:
-                if self._vote_min_lead > 0 and len(conteggi) > 1:
-                    if top_count - conteggi[1][1] < self._vote_min_lead:
-                        self.stato = "Conferma identità…"
-                        return
-                target = self._last_match or match
-                dist = float(target.get("distance") or 999)
-                margin = float(target.get("margin") or 0)
-                high_conf = dist <= 0.38 and margin >= 0.18
-                if self._liveness_required and not high_conf:
-                    if (self._liveness is None
-                            or not self._liveness.is_supported()):
-                        self.stato = "Verifica biometrica non disponibile"
-                        return
-                    if not self._liveness.is_alive(self._min_blinks):
-                        self.stato = "Battiti palpebra per conferma"
-                        return
-                # OK: usa l'ULTIMO match (con metadata corretti)
-                self._success(target)
+        if stato == fv.NESSUNO:
+            self.stato = "Inquadra il volto"
             return
-
-        # ---- nessun match in questo frame ---------------------------------
-        if face_present:
-            self.face_detected = True
-            if not self.stato.startswith("Identificato"):
-                self.stato = "Volto non riconosciuto"
-            # Tracking unknown: dopo N frame consecutivi unknown registriamo.
-            try:
-                if (emb is not None and
-                        self._consec_unknown >= int(cfg.get("unknown_min_frames", 3)) and
-                        getattr(self.app_ctx, "unknown_tracker", None) is not None):
-                    # Crop semplice: usa l'intero frame (downsampled).
-                    rgb_thumb = None
-                    try:
-                        import cv2
-                        rgb_thumb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-                    except Exception:
-                        rgb_thumb = frame_bgr[..., ::-1] if frame_bgr is not None else None
-                    self.app_ctx.unknown_tracker.observe(emb, rgb_thumb)
-                    # Audit (solo una volta per scan): debounce con _consec_unknown
-                    self.app_ctx.record_event(
-                        "face_unknown", method="face", success=False,
-                        meta={"consec": self._consec_unknown})
-                    # Reset counter per non riosservare ad ogni frame
-                    self._consec_unknown = 0
-            except Exception as _e:
-                LOG.debug("unknown observe err: %s", _e)
+        if stato == fv.SCONOSCIUTO:
+            self.stato = "Volto non riconosciuto"
+            self._segna_sconosciuto(match, frame_bgr)
+            return
+        try:
+            if self.app_ctx.health is not None:
+                self.app_ctx.health.mark_face_match()
+        except Exception:
+            pass
+        if stato == fv.OK:
+            LOG.info("face: verifica superata (%s)", ver.diagnosi())
+            self._success(match)
+        elif stato == fv.BATTITO:
+            self.stato = "Chiudi e riapri gli occhi"
+        elif stato == fv.NON_DISPONIBILE:
+            self.stato = "Verifica non disponibile, usa il PIN"
         else:
-            self.face_detected = False
-            if self.stato.startswith("Identificato") or self.stato.startswith("Volto non"):
-                self.stato = "Inquadra il volto"
+            self.stato = f"Identificato {match.get('nome', '?').replace('_', ' ')}"
+
+    def _segna_sconosciuto(self, match, frame_bgr) -> None:
+        """Dopo alcuni riconoscimenti falliti di fila registra lo sconosciuto."""
+        cfg = self.app_ctx.config.get("face_recognition", {}) or {}
+        tracker = getattr(self.app_ctx, "unknown_tracker", None)
+        emb = match.get("emb") if match else None
+        if (tracker is None or emb is None
+                or self._consec_unknown < int(cfg.get("unknown_min_frames", 3))):
+            return
+        try:
+            tracker.observe(emb, frame_bgr[..., ::-1].copy())
+            self.app_ctx.record_event(
+                "face_unknown", method="face", success=False,
+                meta={"consec": self._consec_unknown})
+        except Exception as e:
+            LOG.debug("unknown observe err: %s", e)
+        self._consec_unknown = 0
 
     def _log_borderline(self, match: dict) -> None:
         """Audit una tantum per scan quando il match e' ambiguo."""
@@ -635,7 +522,7 @@ class FaceScreen(BgScreen):
             distance=float(utente.get("distance", -1)),
             similarity=float(utente.get("similarity", 0.0)),
             engine=getattr(self.app_ctx.face, "engine_name", ""),
-            liveness_blinks=(self._liveness.blinks if self._liveness else None),
+            liveness_blinks=self._verificatore.battiti,
         )
         LOG.info("face success scope=%s nome=%s dist=%.3f",
                  scope, nome, float(utente.get("distance", -1)))

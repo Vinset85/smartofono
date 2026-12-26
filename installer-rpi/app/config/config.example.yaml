@@ -131,6 +131,7 @@ face_recognition:
   vote_required: 3
   vote_min_lead: 2
   min_consecutive_matches: 2
+  # Battito di ciglia prima di aprire: senza, basterebbe una foto.
   liveness_enabled: true
   liveness_ear: 0.18
   liveness_consec: 1
@@ -150,15 +151,6 @@ face_recognition:
     max_seconds: 8
     cooldown_sec: 30
     require_liveness: true
-    # Bypass liveness su match ad alta confidenza (come la schermata manuale):
-    # se distanza <= liveness_skip_dist e margine >= liveness_skip_margin, il
-    # blink non viene richiesto. Mettere require_liveness: false per disattivare
-    # del tutto, oppure liveness_skip_dist: 0 per richiedere SEMPRE il blink.
-    liveness_skip_dist: 0.38
-    liveness_skip_margin: 0.18
-    vote_window: 5
-    vote_required: 3
-    vote_min_lead: 2
     scan_hz: 5
 call_recognition:
   enabled: true

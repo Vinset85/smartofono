@@ -9,10 +9,8 @@ Selezione tramite `face_recognition.engine` in config:
     dlib      ->  forza dlib
     disabled  ->  disabilitato (no scan)
 
-`scan_frame_voted` aggiunge multi-frame voting: richiama il motore N
-volte su frame consecutivi e ritorna il match solo se la maggioranza dei
-voti concorda sullo stesso nome con distance media sotto soglia. Riduce
-drasticamente i falsi positivi.
+La decisione di aprire, con votazione su piu' frame e battito di ciglia, sta
+in `face_verify`.
 """
 from __future__ import annotations
 
@@ -212,14 +210,24 @@ class FaceEngineFacade:
 
     # ---- Recognition ----------------------------------------------------
 
-    def scan_frame(self, rgb) -> Optional[Dict[str, Any]]:
-        """Frame RGB uint8 (h,w,3)."""
+    @property
+    def can_locate(self) -> bool:
+        return self.engine_name == "arcface"
+
+    def locate(self, rgb, vicino=None):
+        """Riquadro del volto senza riconoscerlo; None con dlib."""
+        return self.arc.locate(rgb, vicino) if self.can_locate else None
+
+    def scan_frame(self, rgb, vicino=None) -> Optional[Dict[str, Any]]:
+        """Frame RGB uint8 (h,w,3). `vicino`: riquadro del volto da seguire."""
         e = self.active_engine
         if e is None:
             return None
         try:
+            if e is self.arc:
+                return e.scan_frame(rgb, vicino)
             # dlib si aspetta BGR (lo riconverte al suo interno).
-            return e.scan_frame(rgb if e is self.arc else rgb[..., ::-1])
+            return e.scan_frame(rgb[..., ::-1])
         except Exception as ex:
             LOG.debug("scan_frame err: %s", ex)
             return None

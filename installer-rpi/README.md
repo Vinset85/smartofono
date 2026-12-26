@@ -27,6 +27,7 @@ installer-rpi/
 │   │   ├── pin_manager.py      # PIN con bcrypt e blocco; guest_pin.py per gli ospiti
 │   │   ├── nfc_reader.py       # PN532, con ripristino automatico del lettore
 │   │   ├── face_engine.py      # volto: face_arcface.py, o dlib in alternativa
+│   │   ├── face_verify.py      # regole di apertura: votazione e battito (liveness.py)
 │   │   ├── livekit_client.py   # videochiamata
 │   │   ├── mqtt_client.py      # eventi e comandi; cmd_auth.py verifica il token
 │   │   ├── connectivity.py     # capisce se Home Assistant c'e' o no
@@ -109,7 +110,7 @@ journalctl -u videocitofono -f
 | `home`        | Header + lista campanelli + metodi accesso (PIN/Volto/NFC)                     |
 | `calling`     | Chiamata in corso (preview camera locale, timer, annulla, MQTT publish)        |
 | `pin`         | Tastierino numerico, verifica bcrypt, lockout dopo N tentativi                 |
-| `face`        | Preview camera + scansione continua (ArcFace o dlib)                          |
+| `face`        | Preview camera + verifica del volto (ArcFace o dlib) e battito di ciglia      |
 | `nfc`         | Lettura badge dal PN532, con cooldown                                          |
 | `result`      | Esito accesso (✓/✗) con auto-return                                            |
 | `screensaver` | Orologio + data dopo `screensaver_timeout_sec` (default 60s)                   |
@@ -120,6 +121,11 @@ PIN, NFC e volto si verificano sul Raspberry. L'impulso esce in locale,
 **GPIO12 pin 32** (porta) e **GPIO13 pin 33** (cancello), 1 s, 3,3 V, massa
 pin 30/34. HA riceve REST e MQTT solo se è raggiungibile: se è giù l'apertura
 avviene lo stesso. Configurazione in `relay:` di `config.yaml`.
+
+Il volto apre solo dopo un **battito di ciglia**, sia dalla schermata Volto sia
+con la scansione automatica: ferma le foto, non un video del volto mostrato da un
+telefono. Senza dlib il battito non si misura e il volto non apre. Si disattiva
+con `face_recognition.liveness_enabled` e `auto_recognize.require_liveness`.
 
 GPIO12 è solo il comando. I 12 V della serratura possono uscire dall'header
 dell'HAT PoE (F), così in blackout restano sotto l'UPS dello switch: schema
