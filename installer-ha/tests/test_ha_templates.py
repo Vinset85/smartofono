@@ -400,3 +400,12 @@ def test_repo_senza_nomi_veri():
     testo += (ROOT / "livekit" / "Caddyfile").read_text()
     for segnaposto in esempio:
         assert segnaposto in testo, segnaposto
+
+
+def test_video_visitatore_parte_senza_tocco():
+    """Su iPhone in risparmio energetico `autoplay` mostra il pulsante play."""
+    js = (ROOT / "www" / "vc-livekit-call.js").read_text()
+    video = js.split("if (track.kind === 'video') {")[1].split("track.kind === 'audio'")[0]
+    assert "setAttribute('autoplay'" not in video
+    assert "this._avviaVideo(el, track)" in video
+    assert "NotAllowedError') this._disegna(" in js

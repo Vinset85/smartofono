@@ -232,6 +232,22 @@
     return id;
   }
 
+  // Disegna i fotogrammi in arrivo quando il telefono non fa partire il <video>.
+  const DISEGNA = `onmessage = async ({ data }) => {
+    try {
+      const ctx = data.tela.getContext('2d');
+      const lettore = new MediaStreamTrackProcessor({ track: data.track }).readable.getReader();
+      for (;;) {
+        const { value: f, done } = await lettore.read();
+        if (done) return;
+        if (data.tela.width !== f.displayWidth) data.tela.width = f.displayWidth;
+        if (data.tela.height !== f.displayHeight) data.tela.height = f.displayHeight;
+        ctx.drawImage(f, 0, 0, data.tela.width, data.tela.height);
+        f.close();
+      }
+    } catch (e) { postMessage(String(e)); }
+  };`;
+
   // ---------------------------------------------------------------------------
 
   class VcLivekitCall extends HTMLElement {
@@ -252,6 +268,7 @@
       this._retryAttempt = 0;
       this._retryTimer = null;
       this._riprendi = null;
+      this._disegno = null; // canvas di ripiego quando play() e' vietato
       // Flusso "ring -> answer": all'apertura della view la card si
       // collega alla Room, sottoscrive i track del Pi e mostra il video
       // del visitatore SENZA audio e senza pubblicare nulla. Solo dopo
@@ -516,6 +533,7 @@
           this._attachRemoteTrack(track, participant);
         })
         .on(lk.RoomEvent.TrackUnsubscribed, (track) => {
+          if (track.kind === 'video') this._fermaDisegno();
           try { track.detach().forEach((el) => el.remove()); } catch (_) {}
         });
 
@@ -643,6 +661,10 @@
         this._camEnabled = answerMode === 'video';
         this._answering = false;
         this._unmuteRemoteAudio();
+        // Con il microfono acceso iOS lascia partire anche il video.
+        this._renderRoot.querySelectorAll('#remote video').forEach((v) => {
+          if (v.paused) v.play().catch(() => {});
+        });
         this._status = 'live';
         this._render();
         if (this._cfg && this._cfg.pip) this._emitPip('vc-pip-answered');
@@ -786,6 +808,7 @@
       this._localStream = null;
       this._remoteAttached = false;
       this._status = 'closed';
+      this._fermaDisegno();
       try { if (room) await room.disconnect(true); } catch (_) {}
       try {
         if (stream) stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
@@ -849,6 +872,12 @@
     background: #000;
   }
   .remote video {
+    width: 100%; height: 100%;
+    object-fit: contain;
+    background: #000;
+  }
+  .remote canvas {
+    position: absolute; inset: 0;
     width: 100%; height: 100%;
     object-fit: contain;
     background: #000;
@@ -1193,6 +1222,9 @@
     _attachRemoteTrack(track, participant) {
       const lk = this._lk;
       if (!lk) return;
+      // Lo stesso track arriva sia dall'evento sia dal giro dopo connect().
+      const gia = this._renderRoot.getElementById('remote-' + track.kind + '-' + participant.identity);
+      if (gia && track.attachedElements.includes(gia)) return;
       const remote = this._renderRoot.getElementById('remote');
       const placeholder = this._renderRoot.getElementById('remote-placeholder');
       if (placeholder) placeholder.style.display = 'none';
@@ -1203,13 +1235,15 @@
         el.style.height = '100%';
         el.style.objectFit = 'contain';
         el.setAttribute('playsinline', '');
-        el.setAttribute('autoplay', '');
+        // Niente `autoplay`: su iPhone in risparmio energetico fa comparire
+        // il pulsante play di iOS sopra il video.
+        el.removeAttribute('autoplay');
         el.id = 'remote-video-' + participant.identity;
         // rimuovi eventuale video precedente dello stesso participant
         const prev = this._renderRoot.getElementById(el.id);
         if (prev) prev.remove();
         remote.appendChild(el);
-        el.play().catch(() => {});
+        this._avviaVideo(el, track);
       } else if (track.kind === 'audio') {
         const el = track.attach();
         el.id = 'remote-audio-' + participant.identity;
@@ -1227,6 +1261,56 @@
         remote.appendChild(el);
       }
       this._remoteAttached = true;
+    }
+
+    // Il visitatore si deve vedere subito, senza toccare nulla. In risparmio
+    // energetico iOS rifiuta play() anche a un video muto: finche' il <video>
+    // non parte (lo fa quando si risponde) i fotogrammi si disegnano a parte.
+    _avviaVideo(el, track) {
+      const prova = () => {
+        if (!el.isConnected || !track.attachedElements.includes(el)) return;
+        el.play().catch((e) => {
+          if (e && e.name === 'NotAllowedError') this._disegna(el, track);
+          else setTimeout(prova, 300);
+        });
+      };
+      el.addEventListener('playing', () => this._fermaDisegno());
+      el.addEventListener('pause', () => setTimeout(prova, 300));
+      prova();
+    }
+
+    _disegna(el, track) {
+      if (this._disegno) return;
+      try {
+        const tela = document.createElement('canvas');
+        const fuori = tela.transferControlToOffscreen();
+        const url = URL.createObjectURL(new Blob([DISEGNA], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        const copia = track.mediaStreamTrack.clone();
+        this._disegno = { tela, worker, url };
+        worker.onmessage = (ev) => this._disegnoFallito(el, ev.data);
+        worker.onerror = (ev) => this._disegnoFallito(el, ev.message);
+        worker.postMessage({ tela: fuori, track: copia }, [fuori, copia]);
+        el.after(tela);
+        console.info('[vc-livekit-call] video bloccato dal telefono: disegno i fotogrammi');
+      } catch (e) {
+        this._disegnoFallito(el, e);
+      }
+    }
+
+    _disegnoFallito(el, motivo) {
+      console.warn('[vc-livekit-call] disegno dei fotogrammi non riuscito:', String(motivo));
+      this._fermaDisegno();
+      el.controls = true; // resta almeno il pulsante per avviarlo a mano
+    }
+
+    _fermaDisegno() {
+      const d = this._disegno;
+      this._disegno = null;
+      if (!d) return;
+      d.worker.terminate();
+      URL.revokeObjectURL(d.url);
+      d.tela.remove();
     }
 
     // --- controls -----------------------------------------------------------
@@ -1353,6 +1437,6 @@
     });
   }
 
-  const VC_BUILD = '2026-12-26.riprende';
+  const VC_BUILD = '2026-12-26.video-subito';
   console.log('[vc-livekit-call-v3] custom card registrata, build=' + VC_BUILD);
 })();
