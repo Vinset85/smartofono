@@ -348,9 +348,12 @@ class VideocitofonoApp(App):
             self.face.reload_library()
         self.camera = CameraPreview(self.cfg.get("camera", {}))
         ui_cfg = self.cfg.get("ui", {}) or {}
+        _in_call = lambda: (getattr(self.ctx, "lk_session", None) is not None
+                            or getattr(self.ctx, "lk_preview", None) is not None)
         self.sound = SoundFx(
             volume=float(ui_cfg.get("feedback_volume", 0.10)),
             enabled=bool(ui_cfg.get("feedback_enabled", True)),
+            in_call=_in_call,
         )
         tts_cfg = self.cfg.get("tts", {}) or {}
         self.tts = Tts(
