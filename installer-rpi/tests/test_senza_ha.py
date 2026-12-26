@@ -668,6 +668,8 @@ def test_pin_banali_e_prefissi_rifiutati():
 
 
 def test_pin_blocco_sempre_piu_lungo():
+    if _manca("bcrypt"):
+        return
     from modules.pin_manager import PinManager
     m = PinManager({"max_tentativi": 5, "lockout_secondi": 300})
     durate = []
@@ -684,6 +686,8 @@ def test_pin_blocco_sempre_piu_lungo():
 
 
 def test_chiamata_si_sente_solo_il_primo_che_risponde():
+    if _manca("numpy"):
+        return
     import asyncio
     from modules.livekit_client import LiveKitSubscribeClient
 
