@@ -196,15 +196,14 @@ class BackupRunner:
             return float("inf")
 
     def _loop(self) -> None:
-        # Snapshot all'avvio se l'ultimo e' vecchio
-        if self._stop.wait(PRIMO_SNAPSHOT_SEC):
-            return
-        if self._last_snapshot_age_hours() >= self.interval_hours:
-            self.snapshot()
-        # Ciclo: dorme fino al prossimo snapshot
+        # L'attesa si conta dall'ultima copia, non dall'avvio: altrimenti ogni
+        # riavvio dell'app la spostava avanti di un giorno intero.
         while not self._stop.is_set():
-            sleep_for = max(60.0, self.interval_hours * 3600.0)
-            self._stop.wait(sleep_for)
-            if self._stop.is_set():
-                break
-            self.snapshot()
+            if self._last_snapshot_age_hours() >= self.interval_hours:
+                self.snapshot()
+            self._stop.wait(self._attesa_sec())
+
+    def _attesa_sec(self) -> float:
+        """Secondi al prossimo giro; un'ora se la copia non e' riuscita."""
+        manca = self.interval_hours - self._last_snapshot_age_hours()
+        return manca * 3600.0 + 1.0 if manca > 0 else 3600.0

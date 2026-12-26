@@ -329,6 +329,24 @@ def test_deploy_riconosce_tutte_le_voci_del_repo():
     assert "videocitofono_apri_porta" in ns["_blocchi"](scripts, ns["SCRIPT"])
 
 
+def test_guasti_avvisano_i_telefoni():
+    """Un avviso solo dentro HA non lo vede nessuno."""
+    voci = {b[:13]: b for b in AUTO.replace('"', "'").split("- id: '")}
+    for i in ("1761000000020", "1761000000022", "1761000000026", "1761000000035"):
+        assert "action: notify.videocitofono" in voci[i], i
+    # Il broker sta sul Pi: spento lui, il sensore va unavailable, non off.
+    assert "not is_state('binary_sensor.videocitofono_online', 'on')" in voci["1761000000035"]
+    assert "event: start" in voci["1761000000035"]
+
+
+def test_copia_del_pi_controllata_e_non_pubblica():
+    src = (ROOT / "pyscript" / "copia_pi.py").read_text()
+    assert 'DEST = "/config/vc-backups/pi"' in src
+    assert "StrictHostKeyChecking=yes" in src
+    assert "hexdigest() != impronta" in src
+    assert "notify.videocitofono(" in src
+
+
 def test_niente_dati_privati_sotto_www():
     """/local/ e' leggibile da Internet senza login."""
     reg = (ROOT / "pyscript" / "update_registro_videocitofono.py").read_text()

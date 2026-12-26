@@ -35,12 +35,13 @@ installer-rpi/
 │   │   └── health.py           # telemetria e stato dei sottosistemi
 │   └── assets/                 # icone, sfondi, suoni
 ├── tests/                      # girano anche senza Raspberry, solo stdlib
-├── config/                     # go2rtc e Mosquitto
+├── config/                     # go2rtc, Mosquitto, aggiornamenti automatici
 ├── systemd/                    # servizio, guardiano del kiosk, volume microfono
 └── scripts/
     ├── deploy.sh               # dal Mac: copia, installa, riavvia
     ├── install.sh              # sul Pi: pacchetti, venv, servizi, permessi
     ├── restore-backup.sh       # ripristina un backup giornaliero
+    ├── copia-per-ha.sh         # consegna l'ultimo backup al mini PC
     └── diagnose_nfc.sh, face_diag.py   # diagnosi a mano
 ```
 
@@ -203,6 +204,18 @@ Dalla Home, 5 tocchi in 3 secondi sulla fascia alta (~12%) aprono il PIN.
 Solo un utente con `ruolo: admin` entra in Admin (iscrizione/revoca PIN, NFC, volto). Un PIN ospite o utente normale non apre la porta in questo percorso.
 
 Reed antimanomissione GPIO27: `tamper.enabled` resta `false` finché il contatto non è montato.
+
+## Copie di sicurezza e aggiornamenti
+
+L'app fa una copia al giorno in `/opt/videocitofono/backups` e ne tiene 7. Ogni
+mattina Home Assistant preleva l'ultima (`installer-ha/pyscript/copia_pi.py`,
+istruzioni in `installer-ha/README.md`). Per ripristinarla su un Pi nuovo:
+`sudo ./scripts/restore-backup.sh vc-backup-....tar.gz`.
+
+`unattended-upgrades` installa da solo i soli aggiornamenti di sicurezza di
+Debian, senza riavviare. Kernel, firmware e pacchetti Raspberry Pi restano a
+mano. Prova: `sudo unattended-upgrade --dry-run --debug`; registro in
+`/var/log/unattended-upgrades/`.
 
 ## Soak 48 h dopo ciclo PoE
 

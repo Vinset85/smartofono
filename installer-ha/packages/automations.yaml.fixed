@@ -608,7 +608,84 @@
         go2rtc={{ state_attr('sensor.videocitofono_health', 'go2rtc_status') }},
         motion={{ state_attr('sensor.videocitofono_health', 'motion_status') }})
       notification_id: videocitofono_health_alert
+  # Il solo NFC ha gia' il suo avviso (1761000000026).
+  - if:
+    - condition: template
+      value_template: "{{ state_attr('sensor.videocitofono_health', 'status_down') != 'nfc_status' }}"
+    then:
+    - action: notify.videocitofono
+      data:
+        title: Videocitofono
+        message: >-
+          Qualcosa non funziona da 5 minuti:
+          {{ state_attr('sensor.videocitofono_health', 'status_down') | default('', true)
+             | replace('_status', '') | replace(',', ', ') }}.
+        data:
+          tag: videocitofono_health_alert
+          group: videocitofono
+          channel: Videocitofono
+  - wait_template: "{{ is_state('sensor.videocitofono_health', 'ok') }}"
+  - action: persistent_notification.dismiss
+    data:
+      notification_id: videocitofono_health_alert
+  - action: notify.videocitofono
+    data:
+      message: clear_notification
+      data:
+        tag: videocitofono_health_alert
+  mode: restart
+- id: '1761000000035'
+  alias: Videocitofono - Alert pannello spento
+  description: >-
+    Avvisa i telefoni se il pannello manca da 5 minuti (guasto, rete o
+    corrente) e di nuovo quando torna. Il broker MQTT sta sul Pi: se si spegne
+    di colpo il sensore puo' diventare unavailable invece di off.
+  triggers:
+  - trigger: template
+    value_template: "{{ not is_state('binary_sensor.videocitofono_online', 'on') }}"
+    for:
+      minutes: 5
+  # Se era gia' spento all'avvio di HA il trigger sopra non scatta.
+  - trigger: homeassistant
+    event: start
+    id: avvio
+  conditions: []
+  actions:
+  - if:
+    - condition: trigger
+      id: avvio
+    then:
+    - delay:
+        minutes: 5
+  - condition: template
+    value_template: "{{ not is_state('binary_sensor.videocitofono_online', 'on') }}"
+  - action: persistent_notification.create
+    data:
+      title: Videocitofono — pannello spento
+      message: Il pannello esterno non risponde dalle {{ (now() - timedelta(minutes=5)).strftime('%H:%M') }}.
+      notification_id: videocitofono_spento
+  - action: notify.videocitofono
+    data:
+      title: Videocitofono
+      message: Il pannello esterno non risponde da 5 minuti. Controlla corrente e rete.
+      data:
+        tag: videocitofono_spento
+        group: videocitofono
+        channel: Videocitofono
+  - wait_template: "{{ is_state('binary_sensor.videocitofono_online', 'on') }}"
+  - action: persistent_notification.dismiss
+    data:
+      notification_id: videocitofono_spento
+  - action: notify.videocitofono
+    data:
+      title: Videocitofono
+      message: Il pannello esterno è tornato in funzione.
+      data:
+        tag: videocitofono_spento
+        group: videocitofono
+        channel: Videocitofono
   mode: single
+  max_exceeded: silent
 - id: '1761000000023'
   alias: Videocitofono - Riavvio NFC down
   description: >-
@@ -816,6 +893,16 @@
         {{ trigger.payload_json.hour | default('?') if trigger.payload_json is mapping else '?' }}:00
         (probabilita {{ trigger.payload_json.prob_window | default('?') if trigger.payload_json is mapping else '?' }})
       notification_id: videocitofono_anomaly
+  - action: notify.videocitofono
+    data:
+      title: Videocitofono
+      message: >-
+        Apertura insolita con nessuno in casa:
+        {{ trigger.payload_json.user | default('utente sconosciuto', true) }}, ore {{ now().strftime('%H:%M') }}.
+      data:
+        tag: videocitofono_anomaly
+        group: videocitofono
+        channel: Videocitofono
   mode: queued
   max: 5
 - id: '1761000000021'

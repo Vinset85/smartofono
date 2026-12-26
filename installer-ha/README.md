@@ -91,6 +91,30 @@ in `/addons/livekit/.secrets` sull'host:
 openssl rand -hex 32
 ```
 
+## Copie di sicurezza
+
+`pyscript/copia_pi.py` porta ogni mattina alle 9:30 l'ultima copia del Pi in
+`/config/vc-backups/pi` e avvisa i telefoni se non ci riesce. Usa una chiave sua,
+da creare una volta sola dentro Home Assistant:
+
+```bash
+mkdir -m 700 /config/.ssh-videocitofono && cd /config/.ssh-videocitofono
+ssh-keygen -t ed25519 -N '' -C copie-videocitofono -f id_ed25519
+ssh-keyscan -t ed25519 192.168.1.185 > known_hosts
+```
+
+La parte pubblica va in `~/.ssh/authorized_keys` del Pi, su una riga sola, con i
+limiti che le permettono soltanto di leggere le copie:
+
+```
+restrict,from="192.168.1.160",command="/opt/videocitofono/scripts/copia-per-ha.sh" ssh-ed25519 AAAA... copie-videocitofono
+```
+
+Le copie del Pi entrano così anche nella copia automatica di Home Assistant
+(Impostazioni → Sistema → Backup), che va tenuta attiva, cifrata e con una
+destinazione fuori casa. La chiave di cifratura va conservata altrove: senza,
+le copie non si aprono.
+
 ## MQTT
 
 Il pannello e Home Assistant si parlano su MQTT sotto il prefisso

@@ -220,6 +220,40 @@ def test_backup_contiene_pin_e_config():
             "app/config/config.override.yaml"} <= nomi
 
 
+def test_backup_ogni_giorno_anche_con_riavvii():
+    from modules.backup import BackupRunner
+    root = tempfile.mkdtemp()
+    os.makedirs(os.path.join(root, "backups"))
+    b = BackupRunner({}, root=root)
+    assert b._attesa_sec() == 3600.0  # nessuna copia riuscita: riprova
+    f = Path(root) / "backups" / "vc-backup-20261225-120000.tar.gz"
+    f.write_bytes(b"x")
+    fa = time.time() - 20 * 3600
+    os.utime(f, (fa, fa))
+    assert abs(b._attesa_sec() - 4 * 3600) < 10
+
+
+def test_copia_per_ha_da_solo_le_copie():
+    import subprocess
+    d = Path(tempfile.mkdtemp())
+    for n in ("vc-backup-20261224-010101.tar.gz", "vc-backup-20261225-010101.tar.gz"):
+        (d / n).write_text(n)
+    (d / "vc-backup-20261226-010101.tar.gz.tmp").write_text("a meta'")
+    (d / "segreto").write_text("no")
+    sh = Path(__file__).resolve().parents[1] / "scripts" / "copia-per-ha.sh"
+
+    def chiedi(cosa):
+        return subprocess.run(["sh", str(sh)], capture_output=True, text=True, env={
+            "PATH": os.environ["PATH"], "CARTELLA_COPIE": str(d), "SSH_ORIGINAL_COMMAND": cosa})
+    ultima = "vc-backup-20261225-010101.tar.gz"
+    assert chiedi("nome").stdout.split()[1] == ultima
+    assert chiedi(ultima).stdout == ultima
+    for no in ("", "sh", "segreto", "../segreto", "nome; cat segreto", "nome\nsegreto",
+               ultima + "\nsegreto", ultima + " segreto", "/etc/passwd"):
+        r = chiedi(no)
+        assert r.returncode and not r.stdout, no
+
+
 def test_backup_non_riempie_il_disco():
     import errno
     from modules import backup as bk

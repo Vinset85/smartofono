@@ -23,8 +23,12 @@ else
         python3-picamera2 python3-opencv python3-numpy python3-lgpio \
         libusb-1.0-0 \
         xwayland grim wlr-randr \
-        git rsync
+        git rsync unattended-upgrades
 fi
+
+echo "--> Aggiornamenti di sicurezza automatici (senza riavvii)"
+sudo install -m 0644 "$REPO_ROOT/config/52videocitofono-unattended" \
+    /etc/apt/apt.conf.d/52videocitofono-unattended
 
 echo "--> Creazione cartelle"
 sudo mkdir -p "$APP_ROOT"
@@ -141,6 +145,10 @@ sudo install -m 0755 "$REPO_ROOT/scripts/wait-kiosk-display.sh" \
     "$APP_ROOT/scripts/wait-kiosk-display.sh"
 sudo install -m 0755 "$REPO_ROOT/scripts/kiosk-ensure-session.sh" \
     "$APP_ROOT/scripts/kiosk-ensure-session.sh"
+
+echo "--> Consegna delle copie di sicurezza al mini PC"
+sudo install -m 0755 "$REPO_ROOT/scripts/copia-per-ha.sh" \
+    "$APP_ROOT/scripts/copia-per-ha.sh"
 
 echo "--> LightDM: autologin immediato (niente timeout greeter)"
 sudo mkdir -p /etc/lightdm/lightdm.conf.d
