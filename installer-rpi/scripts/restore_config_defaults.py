@@ -15,9 +15,9 @@ Non elimina config.override.yaml dopo l'esecuzione.
 """
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
+from typing import Any
 
 try:
     import yaml
@@ -32,33 +32,10 @@ OVERRIDE = APP_CONFIG / "config.override.yaml"
 
 
 def _load(path: Path) -> dict:
-    """Legge lo YAML; se e' rovinato avvisa e ripiega su `.bak`, mai errore."""
-    for p in (path, path.with_name(path.name + ".bak")):
-        if not p.is_file():
-            continue
-        try:
-            with open(p, encoding="utf-8") as f:
-                dati = yaml.safe_load(f)
-        except Exception as e:
-            print(f"restore_config_defaults: {p} illeggibile: {e}", file=sys.stderr)
-            continue
-        if isinstance(dati, dict) and dati:
-            return dati
-    return {}
-
-
-def _scrivi(path: Path, testo: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        modo = path.stat().st_mode & 0o777
-    except OSError:
-        modo = 0o600
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, modo)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(testo)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    if not path.is_file():
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -93,7 +70,7 @@ def main() -> int:
         existing = dict(defaults)
 
     merged = _merge_missing_keys(existing, defaults)
-    override = _load(OVERRIDE)
+    override = _load(OVERRIDE) if OVERRIDE.exists() else {}
     result = _deep_merge(merged, override)
 
     token = (existing.get("home_assistant") or {}).get("token")
@@ -109,9 +86,8 @@ def main() -> int:
         result["mqtt"] = mqtt
 
     APP_CONFIG.mkdir(parents=True, exist_ok=True)
-    testo = yaml.safe_dump(result, allow_unicode=True, sort_keys=False)
-    _scrivi(TARGET, testo)
-    _scrivi(TARGET.with_name(TARGET.name + ".bak"), testo)
+    with open(TARGET, "w", encoding="utf-8") as f:
+        yaml.safe_dump(result, f, allow_unicode=True, sort_keys=False)
 
     added = sorted(set(defaults.keys()) - set(existing.keys()))
     print(

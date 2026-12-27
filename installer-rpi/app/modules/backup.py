@@ -5,11 +5,10 @@ ruota in `dest_dir` mantenendo solo gli ultimi `keep` snapshot.
 
 Contenuto backup:
     data/faces/                       (immagini volti registrati)
-    app/data/users.json               (utenti+PIN, hash bcrypt)
+    data/users.json                   (utenti+PIN, hash bcrypt)
     data/guest_pins.json
     data/nfc_tags.json
-    app/config/config.yaml            (configurazione locale)
-    app/config/config.override.yaml   (override applicati da HA)
+    config/config.override.yaml       (override applicati da HA)
     data/audit.sqlite                 (audit DB se presente)
 
 Trigger:
@@ -29,16 +28,10 @@ import shutil
 import tarfile
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 
 LOG = logging.getLogger(__name__)
-
-# Il primo snapshot aspetta: se l'app si riavvia in ciclo, farlo subito lascia
-# un archivio a meta' a ogni giro (a ottobre 2026: 94 GB e disco pieno).
-PRIMO_SNAPSHOT_SEC = 600.0
-# Sotto questa soglia niente backup: a disco pieno si perderebbero i PIN nuovi.
-SPAZIO_MINIMO = 1024 * 1024 * 1024
 
 
 def _list_snapshots(dest_dir: str) -> List[str]:
@@ -64,15 +57,15 @@ class BackupRunner:
         # Path da archiviare; supporta sia file singoli che dir.
         self.targets: List[str] = list(cfg.get("targets", [
             os.path.join(root, "data", "faces"),
-            os.path.join(root, "app", "data", "users.json"),
+            os.path.join(root, "data", "users.json"),
             os.path.join(root, "data", "guest_pins.json"),
             os.path.join(root, "data", "nfc_tags.json"),
             os.path.join(root, "data", "unknowns"),
             os.path.join(root, "data", "audit.sqlite"),
             os.path.join(root, "data", "audit.sqlite-wal"),
             os.path.join(root, "data", "audit.sqlite-shm"),
-            os.path.join(root, "app", "config", "config.yaml"),
-            os.path.join(root, "app", "config", "config.override.yaml"),
+            os.path.join(root, "data", "shape_predictor_68_face_landmarks.dat"),
+            os.path.join(root, "config", "config.override.yaml"),
         ]))
         self._stop = threading.Event()
         self._th: Optional[threading.Thread] = None
@@ -88,7 +81,6 @@ class BackupRunner:
             return
         if self._th and self._th.is_alive():
             return
-        self._pulisci_parziali()
         self._th = threading.Thread(target=self._loop, name="backup", daemon=True)
         self._th.start()
         LOG.info("BackupRunner attivo: dest=%s interval=%.1fh keep=%d",
@@ -115,19 +107,6 @@ class BackupRunner:
             LOG.error("restore fallito: %s", e)
             return False
 
-    def _pulisci_parziali(self) -> None:
-        """Toglie gli archivi interrotti: sono troncati, non ripristinabili."""
-        n = 0
-        for fn in os.listdir(self.dest_dir):
-            if fn.startswith("vc-backup-") and fn.endswith(".tar.gz.tmp"):
-                try:
-                    os.remove(os.path.join(self.dest_dir, fn))
-                    n += 1
-                except OSError as e:
-                    LOG.warning("backup parziale %s: %s", fn, e)
-        if n:
-            LOG.info("Backup: rimossi %d archivi incompleti", n)
-
     def stop(self) -> None:
         self._stop.set()
 
@@ -137,14 +116,7 @@ class BackupRunner:
         out_path = os.path.join(self.dest_dir, f"vc-backup-{ts}.tar.gz")
         tmp_path = out_path + ".tmp"
         try:
-            libero = shutil.disk_usage(self.dest_dir).free
-            if libero < SPAZIO_MINIMO:
-                LOG.error("Backup saltato: solo %d MB liberi", libero // 2**20)
-                return None
-            # 600: dentro ci sono token, password e hash dei PIN.
-            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as raw, \
-                    tarfile.open(fileobj=raw, mode="w:gz") as tf:
+            with tarfile.open(tmp_path, "w:gz") as tf:
                 for tgt in self.targets:
                     if not os.path.exists(tgt):
                         continue
@@ -154,10 +126,7 @@ class BackupRunner:
                         arc = os.path.basename(tgt)
                     try:
                         tf.add(tgt, arcname=arc, recursive=True)
-                    except FileNotFoundError as e:
-                        # Sparito mentre si archiviava (es. volto rimosso).
-                        # Ogni altro errore annulla: un archivio monco non
-                        # deve passare per buono e scalzarne uno valido.
+                    except Exception as e:
                         LOG.warning("backup add %s err: %s", tgt, e)
             os.replace(tmp_path, out_path)
             self._rotate()
@@ -196,14 +165,13 @@ class BackupRunner:
             return float("inf")
 
     def _loop(self) -> None:
-        # L'attesa si conta dall'ultima copia, non dall'avvio: altrimenti ogni
-        # riavvio dell'app la spostava avanti di un giorno intero.
+        # Snapshot all'avvio se l'ultimo e' vecchio
+        if self._last_snapshot_age_hours() >= self.interval_hours:
+            self.snapshot()
+        # Ciclo: dorme fino al prossimo snapshot
         while not self._stop.is_set():
-            if self._last_snapshot_age_hours() >= self.interval_hours:
-                self.snapshot()
-            self._stop.wait(self._attesa_sec())
-
-    def _attesa_sec(self) -> float:
-        """Secondi al prossimo giro; un'ora se la copia non e' riuscita."""
-        manca = self.interval_hours - self._last_snapshot_age_hours()
-        return manca * 3600.0 + 1.0 if manca > 0 else 3600.0
+            sleep_for = max(60.0, self.interval_hours * 3600.0)
+            self._stop.wait(sleep_for)
+            if self._stop.is_set():
+                break
+            self.snapshot()

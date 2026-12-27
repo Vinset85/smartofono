@@ -854,6 +854,76 @@
       data:
         tag: videocitofono_tamper
   mode: single
+- id: '1761000000037'
+  alias: Videocitofono - Porta rimasta aperta
+  description: >-
+    Avvisa se il sensore porta (GPIO22) resta aperto per più di 3 minuti.
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.porta_videocitofono
+    to: 'on'
+    for:
+      minutes: 3
+  conditions: []
+  actions:
+  - action: persistent_notification.create
+    data:
+      title: Videocitofono — porta aperta
+      message: La porta d'ingresso è rimasta aperta da oltre 3 minuti.
+      notification_id: videocitofono_porta_aperta
+  - action: notify.videocitofono
+    data:
+      title: Videocitofono
+      message: Porta d'ingresso rimasta aperta da oltre 3 minuti.
+      data:
+        tag: videocitofono_porta_aperta
+        group: videocitofono
+        channel: Videocitofono
+        importance: high
+        priority: high
+  mode: single
+- id: '1761000000038'
+  alias: Videocitofono - Porta richiusa
+  description: Rimuove l'avviso porta aperta appena la porta si richiude.
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.porta_videocitofono
+    from: 'on'
+    to: 'off'
+  conditions: []
+  actions:
+  - action: persistent_notification.dismiss
+    data:
+      notification_id: videocitofono_porta_aperta
+  - action: notify.videocitofono
+    data:
+      message: clear_notification
+      data:
+        tag: videocitofono_porta_aperta
+  mode: single
+- id: '1761000000039'
+  alias: Videocitofono - Apertura porta senza sblocco
+  description: >-
+    Notifica se la porta si apre fisicamente senza uno sblocco recente dal
+    videocitofono (ultimi 45s).
+  triggers:
+  - trigger: mqtt
+    topic: videocitofono/evento
+  conditions:
+  - condition: template
+    value_template: "{{ value_json is mapping and value_json.tipo == 'porta_aperta_senza_sblocco' }}"
+  actions:
+  - action: notify.videocitofono
+    data:
+      title: Videocitofono
+      message: Porta aperta senza sblocco dal citofono.
+      data:
+        tag: videocitofono_porta_senza_sblocco
+        group: videocitofono
+        channel: Videocitofono
+        importance: high
+        priority: high
+  mode: single
 - id: '1761000000031'
   alias: Videocitofono - Alert USB over-current
   description: >-

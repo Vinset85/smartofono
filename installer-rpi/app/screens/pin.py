@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import logging
-import threading
-from concurrent.futures import ThreadPoolExecutor
 
 from kivy.clock import Clock
 from kivy.properties import BooleanProperty, StringProperty
@@ -12,11 +10,6 @@ from .bg_screen import BgScreen
 from modules.greetings import build_greeting
 
 LOG = logging.getLogger(__name__)
-
-# Uno solo: le verifiche escono nell'ordine in cui sono state digitate.
-_VERIFICHE = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tastierino")
-# Cifre ferme per questo tempo senza aprire: il PIN e' sbagliato.
-ATTESA_CIFRE_SEC = 4.0
 
 
 class PinScreen(BgScreen):
@@ -32,21 +25,17 @@ class PinScreen(BgScreen):
         # post-success (~200ms a "result"): senza questo, un secondo tap
         # rapido potrebbe aprire una seconda volta o triggerare errori.
         self._submitting = False
-        # True se le cifre a schermo sono gia' state provate senza successo.
-        self._provato = False
-        self._giro = 0  # cambia quando gli esiti in arrivo non valgono piu'
-        self._attesa = None
-        self._blocco_ev = None
 
     def on_pre_enter(self, *_):
         self._pin = ""
-        self._giro += 1
         self._submitting = False
-        self._provato = False
         self._refresh()
         self.errore = False
-        self.messaggio = ""
-        self._mostra_blocco()
+        if self.app_ctx.pin_manager.in_lockout:
+            self.errore = True
+            self.messaggio = f"Bloccato per {self.app_ctx.pin_manager.lockout_remaining}s"
+        else:
+            self.messaggio = ""
 
     def _refresh(self) -> None:
         # Pallini pieni (stile iOS lock-screen): 1 cerchio per ogni cifra
@@ -58,7 +47,7 @@ class PinScreen(BgScreen):
         self.pin_display = ("\u25CF  " * n).rstrip() if n else "\u00A0"
 
     def add_digit(self, d: str) -> None:
-        if self._submitting or self.app_ctx.pin_manager.in_lockout:
+        if self._submitting:
             return
         self.app_ctx.activity_touch()
         max_len = int(self.app_ctx.config["pin"].get("lunghezza_max", 8))
@@ -73,141 +62,75 @@ class PinScreen(BgScreen):
             pass
         self.errore = False
         self.messaggio = ""
-        self._ferma_attesa()
-        # Dalla lunghezza minima si prova a ogni cifra: se combacia si apre,
-        # altrimenti si aspettano altre cifre (il PIN puo' essere piu' lungo).
+        # Auto-verifica appena raggiunta la lunghezza minima.
+        # Se non c'e' match si continua a digitare (PIN piu' lungo); al
+        # raggiungimento della lunghezza max si dichiara fallimento.
         if len(self._pin) < min_len:
             return
-        self._provato = True
-        # bcrypt e' lento apposta: sul thread dell'interfaccia i tasti si
-        # fermerebbero a ogni cifra.
-        giro, pin, ultimo = self._giro, self._pin, len(self._pin) >= max_len
-
-        def _lavoro() -> None:
+        try:
+            utente = self.app_ctx.pin_manager.try_match(self._pin)
+        except PermissionError as e:
+            self.errore = True
+            self.messaggio = str(e)
+            self._pin = ""
+            self._refresh()
             try:
-                utente = self._cerca(pin)
-            except PermissionError:
-                utente = None
-            except Exception as e:
-                LOG.error("verifica PIN err: %s", e)
-                utente = None
-            Clock.schedule_once(
-                lambda *_: self._esito(giro, pin, ultimo, utente), 0)
-
-        _VERIFICHE.submit(_lavoro)
-
-    def _cerca(self, pin: str) -> dict | None:
-        """Utente o ospite con questo PIN (thread di verifica)."""
-        utente = self.app_ctx.pin_manager.try_match(pin)
-        gp = getattr(self.app_ctx, "guest_pins", None)
-        if utente is not None or gp is None:
-            return utente
-        # Non si consuma qui: l'uso si conta solo se la porta si apre.
-        ospite = gp.try_match(pin, consume=False)
-        if ospite is None:
-            return None
-        return {
-            "nome": "ospite",
-            "label": ospite.get("label") or "Ospite",
-            "apre": ospite.get("scope", "porta"),
-            "genere": "",
-            "_guest_id": ospite.get("id"),
-        }
-
-    def _esito(self, giro: int, pin: str, ultimo: bool, utente: dict | None) -> None:
-        # Superato: schermata lasciata, blocco scattato o cifre cancellate.
-        if (giro != self._giro or self._submitting
-                or not self._pin.startswith(pin)):
+                self.app_ctx.sound.play("error")
+            except Exception:
+                pass
             return
-        if utente is not None and utente.get("_guest_id"):
-            # Per entrare in Admin il PIN ospite non vale: non consumarlo.
-            admin = bool(getattr(self.app_ctx.app, "pending_admin", False))
-            if not admin:
-                if self.app_ctx.guest_pins.consuma(utente["_guest_id"]):
-                    self.app_ctx.pin_manager.registra_successo()
-                else:
-                    utente = None
         if utente is not None:
-            self._ferma_attesa()
-            self._provato = False
             self._submitting = True
             self.errore = False
-            self.messaggio = f"Benvenuto {utente.get('label') or utente['nome']}"
+            self.messaggio = f"Benvenuto {utente['nome']}"
             self._apri(utente)
-        elif ultimo:
-            self._errato()
-        elif pin == self._pin:
-            self._ferma_attesa()
-            self._attesa = Clock.schedule_once(self._errato, ATTESA_CIFRE_SEC)
-
-    def _ferma_attesa(self) -> None:
-        if self._attesa is not None:
-            self._attesa.cancel()
-            self._attesa = None
-
-    def _errato(self, *_) -> None:
-        self._ferma_attesa()
-        self._giro += 1
-        self._pin = ""
-        self.errore = True
-        self.messaggio = "PIN errato"
-        self._conta_fallimento()
-        try:
-            self.app_ctx.sound.play("error")
-        except Exception:
-            pass
-        Clock.schedule_once(lambda *_: self._refresh(), 0.4)
-
-    def _conta_fallimento(self) -> None:
-        """Un codice provato e poi cancellato o abbandonato e' un tentativo:
-        senza contarlo si potrebbero provare tutti i PIN col tasto cancella."""
-        if not self._provato:
             return
-        self._provato = False
-        pm = self.app_ctx.pin_manager
-        pm.register_failure()
+        # Tentativo PIN ospite (scadenza/max_uses gestiti internamente)
         try:
-            self.app_ctx.record_event("pin_fail", method="pin", success=False)
-        except Exception:
-            pass
-        if not pm.in_lockout:
-            return
-        try:
-            self.app_ctx.mqtt.publish_evento(
-                "pin_blocco", {"minuti": round(pm.lockout_remaining / 60)})
-        except Exception:
-            pass
-        self._giro += 1
-        self._ferma_attesa()
-        self._pin = ""
-        self._refresh()
-        self._mostra_blocco()
-
-    def _mostra_blocco(self, *_) -> None:
-        """Conto alla rovescia finche' dura il blocco."""
-        if self._blocco_ev is not None:
-            self._blocco_ev.cancel()
-            self._blocco_ev = None
-        pm = self.app_ctx.pin_manager
-        if pm.in_lockout:
-            minuti, sec = divmod(pm.lockout_remaining, 60)
+            gp = getattr(self.app_ctx, "guest_pins", None)
+            if gp is not None:
+                guest = gp.try_match(self._pin)
+                if guest is not None:
+                    self._submitting = True
+                    self.errore = False
+                    label = guest.get("label") or "Ospite"
+                    self.messaggio = f"Benvenuto {label}"
+                    self._apri({
+                        "nome": "ospite",
+                        "label": label,
+                        "apre": guest.get("scope", "porta"),
+                        "genere": "",
+                        "_guest_id": guest.get("id"),
+                    })
+                    return
+        except Exception as e:
+            LOG.debug("guest pin check err: %s", e)
+        if len(self._pin) >= max_len:
+            # Lunghezza max raggiunta senza match: fallimento, reset.
+            self.app_ctx.pin_manager.register_failure()
             self.errore = True
-            self.messaggio = f"Riprova tra {minuti}:{sec:02d}"
-            self._blocco_ev = Clock.schedule_once(self._mostra_blocco, 1.0)
-        elif self.messaggio.startswith("Riprova"):
-            self.errore = False
-            self.messaggio = ""
+            self.messaggio = "PIN errato"
+            self._pin = ""
+            try:
+                self.app_ctx.sound.play("error")
+            except Exception:
+                pass
+            try:
+                self.app_ctx.record_event("pin_fail", method="pin",
+                                          success=False)
+            except Exception:
+                pass
+            Clock.schedule_once(lambda *_: self._refresh(), 0.4)
 
     def backspace(self) -> None:
-        if self._submitting or self.app_ctx.pin_manager.in_lockout:
+        if self._submitting:
             return
         self.app_ctx.activity_touch()
-        self._ferma_attesa()
         self._pin = self._pin[:-1]
         self._refresh()
         self.errore = False
-        self.messaggio = ""
-        self._conta_fallimento()
+        if not self.messaggio.startswith("Bloccato"):
+            self.messaggio = ""
 
     def _apri(self, utente: dict) -> None:
         pending = bool(getattr(self.app_ctx.app, "pending_admin", False))
@@ -241,16 +164,17 @@ class PinScreen(BgScreen):
         )
         # Auto-enroll incrementale: salva un sample del volto nella libreria
         # dell'utente che ha appena aperto col PIN. Skippa se ospite.
-        ae = getattr(self.app_ctx, "auto_enroller", None)
-        if not is_guest and utente_audit and ae is not None and ae.enabled:
-            threading.Thread(target=self._auto_enroll, args=(ae, utente_audit),
-                             name="auto-enroll", daemon=True).start()
+        if not is_guest:
+            try:
+                self._maybe_auto_enroll(utente_audit)
+            except Exception as _e:
+                LOG.debug("auto_enroll trigger err: %s", _e)
         nome_h = (utente.get("label") or utente.get("nome") or "").replace("_", " ")
         genere = (utente.get("genere") or "").upper()
         saluto = build_greeting(nome_h, genere)
         result = self.manager.get_screen("result")
-        titolo = "Cancello aperto" if scope == "cancello" else "Porta aperta"
-        image = "" if scope == "cancello" else "assets/door_open.png"
+        titolo = "Porta aperta" if scope == "porta" else "Cancello aperto"
+        image = "assets/door_open.png" if scope == "porta" else ""
         result.mostra_risultato(
             success=True,
             titolo=titolo,
@@ -271,15 +195,17 @@ class PinScreen(BgScreen):
         except Exception as e:
             LOG.debug("tts pin saluto err: %s", e)
 
-    def _auto_enroll(self, ae, nome: str) -> None:
+    def _maybe_auto_enroll(self, nome: str) -> None:
+        ae = getattr(self.app_ctx, "auto_enroller", None)
+        if ae is None or not nome:
+            return
         # Cattura un singolo frame con la PicamSession se disponibile.
         rgb = None
         try:
             from modules.camera_session import PicamSession  # type: ignore
             sess = PicamSession.instance()
             sess.acquire("face")
-            bgr = sess.capture("face")  # "RGB888" di Picamera2 = canali BGR
-            rgb = None if bgr is None else bgr[..., ::-1].copy()
+            rgb = sess.capture("face")
             sess.release()
         except Exception:
             rgb = None
@@ -299,12 +225,6 @@ class PinScreen(BgScreen):
             pass
 
     def on_leave(self, *_):
-        self._conta_fallimento()
-        self._giro += 1
-        self._ferma_attesa()
-        if self._blocco_ev is not None:
-            self._blocco_ev.cancel()
-            self._blocco_ev = None
         cur = getattr(self.manager, "current", "")
         if cur != "admin":
             try:

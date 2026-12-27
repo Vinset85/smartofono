@@ -34,9 +34,19 @@ def set_idle_go2rtc_allowed(allowed: bool) -> None:
     _idle_go2rtc_allowed = bool(allowed)
 
 
+def idle_go2rtc_allowed() -> bool:
+    with _lock:
+        return _idle_go2rtc_allowed
+
+
 def is_paused() -> bool:
     with _lock:
         return _paused
+
+
+def pause_refs() -> int:
+    with _lock:
+        return _pause_refs
 
 
 def _rpicam_running() -> bool:

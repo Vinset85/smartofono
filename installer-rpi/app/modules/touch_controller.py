@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import TypeVar
+from typing import Callable, TypeVar
 
 LOG = logging.getLogger(__name__)
 
@@ -34,8 +34,11 @@ _PROFILES = {
 class TouchController:
     """Filtra tap spurii e garantisce una sola azione per pressione valida."""
 
+    MIN_HOLD_SEC = 0.04
     MAX_HOLD_SEC = 3.0
     COOLDOWN_SEC = 0.45
+    SAME_SPOT_RADIUS_PX = 28.0
+    SAME_SPOT_WINDOW_SEC = 0.55
 
     def __init__(self, cooldown_sec: float = COOLDOWN_SEC) -> None:
         self.cooldown_sec = float(cooldown_sec)

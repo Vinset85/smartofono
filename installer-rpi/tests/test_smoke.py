@@ -263,10 +263,15 @@ def test_reed_disabilitato_di_default():
     r = ReedSwitch({})
     assert r.enabled is False
     assert r.status() == "off"
+    d = ReedSwitch({"gpio": 22, "debounce_ms": 400})
+    assert d.enabled is False
+    assert d.debounce_sec == 0.4
     cfg = (ROOT / "config" / "config.example.yaml").read_text(encoding="utf-8")
     assert "tamper:" in cfg
     assert "enabled: false" in cfg
     assert "gpio: 27" in cfg
+    assert "door_sensor:" in cfg
+    assert "gpio: 22" in cfg
 
 
 def test_backup_restore_roundtrip():

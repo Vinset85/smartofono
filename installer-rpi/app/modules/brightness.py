@@ -19,6 +19,7 @@ Per scrivere in sysfs senza root, configurare udev:
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Optional

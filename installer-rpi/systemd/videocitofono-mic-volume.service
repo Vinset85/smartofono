@@ -54,7 +54,7 @@ ExecStart=/bin/sh -c '\
   pactl set-source-mute   "$SRC"     0; \
   pactl set-sink-volume   "$SINK"    100%; \
   pactl set-sink-mute     "$SINK"    0; \
-  pactl set-source-volume ec_source  135%; \
+  pactl set-source-volume ec_source  140%; \
   pactl set-source-mute   ec_source  0; \
   pactl set-sink-volume   ec_sink    100%; \
   pactl set-sink-mute     ec_sink    0 \

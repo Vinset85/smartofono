@@ -23,8 +23,6 @@
  *   identity_prefix: ha             # opzionale
  *   open_door_script: script.videocitofono_apri_porta   # opzionale
  *   hangup_script: script.videocitofono_chiudi          # opzionale
- *   pip: false                          # true: riquadro Android TV
- *                                       # (identity tv, niente navigate)
  *
  * Lifecycle:
  *   - connectedCallback (la view e' aperta): preflight secure context →
@@ -47,8 +45,9 @@
 
   // ---- ICE candidate IP blacklist ----------------------------------------
   // Sulla LAN dell'utente esiste un conflitto di IP: il Pi videocitofono
-  // risponde a 192.168.1.185 (wlan0) E a 192.168.1.52 (eth0), e un secondo
-  // Pi risponde anche lui a 192.168.1.52. Quando il browser del tablet (che ha un'interfaccia
+  // (MAC 2c:cf:67:ec:93:a0) risponde a 192.168.1.185 (wlan0) E a
+  // 192.168.1.52 (eth0). Un secondo Pi (MAC ...:a1) risponde anche a
+  // 192.168.1.52. Quando il browser del tablet (che ha un'interfaccia
   // virtuale, hotspot mobile o cache stale) annuncia 192.168.1.185 o
   // 192.168.1.52 come ICE host candidate suo, il LiveKit server invia
   // DTLS verso quegli IP -> ARP risolve sul MAC del Pi -> i pacchetti
@@ -232,22 +231,6 @@
     return id;
   }
 
-  // Disegna i fotogrammi in arrivo quando il telefono non fa partire il <video>.
-  const DISEGNA = `onmessage = async ({ data }) => {
-    try {
-      const ctx = data.tela.getContext('2d');
-      const lettore = new MediaStreamTrackProcessor({ track: data.track }).readable.getReader();
-      for (;;) {
-        const { value: f, done } = await lettore.read();
-        if (done) return;
-        if (data.tela.width !== f.displayWidth) data.tela.width = f.displayWidth;
-        if (data.tela.height !== f.displayHeight) data.tela.height = f.displayHeight;
-        ctx.drawImage(f, 0, 0, data.tela.width, data.tela.height);
-        f.close();
-      }
-    } catch (e) { postMessage(String(e)); }
-  };`;
-
   // ---------------------------------------------------------------------------
 
   class VcLivekitCall extends HTMLElement {
@@ -267,8 +250,6 @@
       this._intentionalClose = false;
       this._retryAttempt = 0;
       this._retryTimer = null;
-      this._riprendi = null;
-      this._disegno = null; // canvas di ripiego quando play() e' vietato
       // Flusso "ring -> answer": all'apertura della view la card si
       // collega alla Room, sottoscrive i track del Pi e mostra il video
       // del visitatore SENZA audio e senza pubblicare nulla. Solo dopo
@@ -298,16 +279,6 @@
       );
       this._micEnabled = true;
       this._camEnabled = !this._cfg.audio_only;
-      this._applyPipChrome();
-    }
-
-    _applyPipChrome() {
-      const wrap = this._renderRoot && this._renderRoot.querySelector('.wrap');
-      if (wrap) wrap.classList.toggle('pip', !!(this._cfg && this._cfg.pip));
-    }
-
-    _emitPip(name) {
-      this.dispatchEvent(new CustomEvent(name, { bubbles: true, composed: true }));
     }
 
     set hass(hass) {
@@ -381,9 +352,6 @@
     _scheduleRetry(reason) {
       if (this._intentionalClose) return;
       if (this._retryTimer) return;
-      // Caduta la rete a conversazione aperta: al rientro si riprende da soli,
-      // il pannello aspetta 20 secondi prima di chiudere.
-      if (this._answered) this._riprendi = this._answerMode;
       this._retryAttempt += 1;
       const max = 20;
       if (this._retryAttempt > max) {
@@ -512,12 +480,10 @@
 
       room
         .on(lk.RoomEvent.ConnectionStateChanged, (s) => {
-          if (this._room !== room) return;
           this._status = 'state:' + s;
           this._render();
         })
         .on(lk.RoomEvent.Disconnected, (reason) => {
-          if (this._room !== room) return; // chiusa da noi
           this._status = 'disconnected';
           this._render();
           this._scheduleRetry(reason);
@@ -533,7 +499,6 @@
           this._attachRemoteTrack(track, participant);
         })
         .on(lk.RoomEvent.TrackUnsubscribed, (track) => {
-          if (track.kind === 'video') this._fermaDisegno();
           try { track.detach().forEach((el) => el.remove()); } catch (_) {}
         });
 
@@ -556,9 +521,6 @@
       this._status = 'ringing';
       this._retryAttempt = 0;
       this._render();
-      const riprendi = this._riprendi;
-      this._riprendi = null;
-      if (riprendi) await this._answer(riprendi);
       // Build-report diagnostico: pubblica build+identity su MQTT, cosi'
       // e' verificabile quale versione della card gira su ogni dispositivo
       // (serve a distinguere "card vecchia in cache" da "bug logico").
@@ -661,13 +623,8 @@
         this._camEnabled = answerMode === 'video';
         this._answering = false;
         this._unmuteRemoteAudio();
-        // Con il microfono acceso iOS lascia partire anche il video.
-        this._renderRoot.querySelectorAll('#remote video').forEach((v) => {
-          if (v.paused) v.play().catch(() => {});
-        });
         this._status = 'live';
         this._render();
-        if (this._cfg && this._cfg.pip) this._emitPip('vc-pip-answered');
 
         // Notifica al Pi: modalita' risposta (audio-only vs video).
         try {
@@ -773,10 +730,6 @@
       } catch (_) {}
       this._status = 'answered_elsewhere';
       this._render();
-      if (this._cfg && this._cfg.pip) {
-        this._emitPip('vc-pip-close');
-        return;
-      }
       await this._teardown().catch(() => {});
       this._navigateOut();
     }
@@ -800,15 +753,12 @@
     }
 
     async _teardown() {
-      if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = null; }
       const room = this._room;
       const stream = this._localStream;
       this._room = null;
-      this._riprendi = null;
       this._localStream = null;
       this._remoteAttached = false;
       this._status = 'closed';
-      this._fermaDisegno();
       try { if (room) await room.disconnect(true); } catch (_) {}
       try {
         if (stream) stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
@@ -847,24 +797,6 @@
     overflow: hidden;
     font-family: var(--primary-font-family, system-ui, sans-serif);
   }
-  .wrap.pip {
-    min-height: 0;
-    height: 100%;
-  }
-  .wrap.pip .btn { width: 48px; height: 48px; --mdc-icon-size: 22px; }
-  .wrap.pip .controls { gap: 10px; padding: 8px; }
-  .wrap.pip .btn-answer { width: 64px; height: 64px; --mdc-icon-size: 30px; }
-  .wrap.pip .ring-actions { gap: 12px; }
-  .wrap.pip .ring-overlay { padding: 8px 8px 12px; gap: 8px; }
-  .wrap.pip .ring-caller { font-size: 0.95rem; }
-  .wrap.pip .ring-action-label { font-size: 0.72rem; }
-  .wrap.pip .self {
-    width: 28%; min-width: 72px; max-width: 160px;
-    right: 8px; bottom: 72px;
-  }
-  .wrap.pip .status { font-size: 0.75rem; top: 8px; left: 8px; }
-  .wrap.pip.pip-live .btn { width: 64px; height: 64px; --mdc-icon-size: 28px; }
-  .wrap.pip.pip-live .controls { gap: 18px; padding: 16px; }
   .remote {
     position: absolute; inset: 0;
     width: 100%; height: 100%;
@@ -872,12 +804,6 @@
     background: #000;
   }
   .remote video {
-    width: 100%; height: 100%;
-    object-fit: contain;
-    background: #000;
-  }
-  .remote canvas {
-    position: absolute; inset: 0;
     width: 100%; height: 100%;
     object-fit: contain;
     background: #000;
@@ -1222,9 +1148,6 @@
     _attachRemoteTrack(track, participant) {
       const lk = this._lk;
       if (!lk) return;
-      // Lo stesso track arriva sia dall'evento sia dal giro dopo connect().
-      const gia = this._renderRoot.getElementById('remote-' + track.kind + '-' + participant.identity);
-      if (gia && track.attachedElements.includes(gia)) return;
       const remote = this._renderRoot.getElementById('remote');
       const placeholder = this._renderRoot.getElementById('remote-placeholder');
       if (placeholder) placeholder.style.display = 'none';
@@ -1235,15 +1158,13 @@
         el.style.height = '100%';
         el.style.objectFit = 'contain';
         el.setAttribute('playsinline', '');
-        // Niente `autoplay`: su iPhone in risparmio energetico fa comparire
-        // il pulsante play di iOS sopra il video.
-        el.removeAttribute('autoplay');
+        el.setAttribute('autoplay', '');
         el.id = 'remote-video-' + participant.identity;
         // rimuovi eventuale video precedente dello stesso participant
         const prev = this._renderRoot.getElementById(el.id);
         if (prev) prev.remove();
         remote.appendChild(el);
-        this._avviaVideo(el, track);
+        el.play().catch(() => {});
       } else if (track.kind === 'audio') {
         const el = track.attach();
         el.id = 'remote-audio-' + participant.identity;
@@ -1261,56 +1182,6 @@
         remote.appendChild(el);
       }
       this._remoteAttached = true;
-    }
-
-    // Il visitatore si deve vedere subito, senza toccare nulla. In risparmio
-    // energetico iOS rifiuta play() anche a un video muto: finche' il <video>
-    // non parte (lo fa quando si risponde) i fotogrammi si disegnano a parte.
-    _avviaVideo(el, track) {
-      const prova = () => {
-        if (!el.isConnected || !track.attachedElements.includes(el)) return;
-        el.play().catch((e) => {
-          if (e && e.name === 'NotAllowedError') this._disegna(el, track);
-          else setTimeout(prova, 300);
-        });
-      };
-      el.addEventListener('playing', () => this._fermaDisegno());
-      el.addEventListener('pause', () => setTimeout(prova, 300));
-      prova();
-    }
-
-    _disegna(el, track) {
-      if (this._disegno) return;
-      try {
-        const tela = document.createElement('canvas');
-        const fuori = tela.transferControlToOffscreen();
-        const url = URL.createObjectURL(new Blob([DISEGNA], { type: 'text/javascript' }));
-        const worker = new Worker(url);
-        const copia = track.mediaStreamTrack.clone();
-        this._disegno = { tela, worker, url };
-        worker.onmessage = (ev) => this._disegnoFallito(el, ev.data);
-        worker.onerror = (ev) => this._disegnoFallito(el, ev.message);
-        worker.postMessage({ tela: fuori, track: copia }, [fuori, copia]);
-        el.after(tela);
-        console.info('[vc-livekit-call] video bloccato dal telefono: disegno i fotogrammi');
-      } catch (e) {
-        this._disegnoFallito(el, e);
-      }
-    }
-
-    _disegnoFallito(el, motivo) {
-      console.warn('[vc-livekit-call] disegno dei fotogrammi non riuscito:', String(motivo));
-      this._fermaDisegno();
-      el.controls = true; // resta almeno il pulsante per avviarlo a mano
-    }
-
-    _fermaDisegno() {
-      const d = this._disegno;
-      this._disegno = null;
-      if (!d) return;
-      d.worker.terminate();
-      URL.revokeObjectURL(d.url);
-      d.tela.remove();
     }
 
     // --- controls -----------------------------------------------------------
@@ -1396,10 +1267,6 @@
         const [domain, service] = String(target).split('.');
         try { this._hass.callService(domain, service, {}); } catch (_) {}
       }
-      if (this._cfg && this._cfg.pip) {
-        this._emitPip('vc-pip-close');
-        return;
-      }
       await this._teardown();
       // navigazione fuori: se la view e' /lovelace/conversazione torna alla home.
       try {
@@ -1437,6 +1304,6 @@
     });
   }
 
-  const VC_BUILD = '2026-12-26.video-subito';
+  const VC_BUILD = '2026-10-18.mdi-call';
   console.log('[vc-livekit-call-v3] custom card registrata, build=' + VC_BUILD);
 })();

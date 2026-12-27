@@ -397,8 +397,10 @@ class FaceRecognizer:
                 # sufficiente per detection HOG.
                 step = max(1, int(round(1.0 / self.downsample)))
                 small = rgb[::step, ::step]
+                scale = step
             else:
                 small = rgb
+                scale = 1
             small = np.ascontiguousarray(small)
             locs = face_recognition.face_locations(small, model=self.modello, number_of_times_to_upsample=1)
             if not locs:

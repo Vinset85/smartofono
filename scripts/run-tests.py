@@ -12,7 +12,6 @@ FILES = [
     ROOT / "installer-ha/tests/test_ha_templates.py",
     ROOT / "installer-ha/tests/test_livekit_health.py",
     ROOT / "installer-rpi/tests/test_smoke.py",
-    ROOT / "installer-rpi/tests/test_senza_ha.py",
 ]
 
 

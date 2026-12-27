@@ -1,14 +1,21 @@
-"""Riconoscimento facciale automatico, avviato dal movimento.
+"""Riconoscimento facciale automatico (motion-triggered).
 
-Se la home e' attiva e non c'e' una chiamata in corso, guarda per qualche
-secondo se davanti c'e' una persona registrata e apre senza che tocchi
-"Volto". Le regole di apertura (votazione e battito di ciglia) sono quelle di
-`face_verify`, le stesse della schermata Volto.
+Quando il MotionDetector rileva attivita', se la home screen e' attiva e
+non c'e' una chiamata in corso, AutoFaceScanner avvia uno "scan
+silenzioso" usando PicamSession (modalita' face). Se in `max_seconds`
+secondi trova un volto registrato che supera il voting + liveness,
+pubblica l'apertura senza richiedere il tap su "Volto".
+
+Sicurezza: per evitare false aperture indesiderate, la modalita' e'
+disattivata di default. Quando attiva, richiede:
+  - liveness (blink) confermato
+  - voting maggioritario su finestra
+  - homepage stabile (no chiamata, no schermata speciale)
 
 Configurazione (`face_recognition.auto_recognize`):
     enabled: false
-    max_seconds: 6         durata della scansione
-    cooldown_sec: 30       pausa dopo una scansione con un volto
+    max_seconds: 6
+    cooldown_sec: 30
     require_liveness: true
 """
 from __future__ import annotations
@@ -16,22 +23,11 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Optional
+from collections import Counter, deque
+from typing import Any, Callable, Optional
 
-from modules import face_verify as fv
 
 LOG = logging.getLogger(__name__)
-
-# Senza nessun volto la scansione finisce prima e la pausa e' breve: un falso
-# movimento non deve far aspettare chi arriva subito dopo.
-VUOTO_SEC = 4.0
-PAUSA_VUOTO_SEC = 8.0
-
-
-def _frame_rgb(sess):
-    """Picamera2 "RGB888" consegna i canali in ordine BGR; il motore vuole RGB."""
-    bgr = sess.capture("face")
-    return None if bgr is None else bgr[..., ::-1].copy()
 
 
 class AutoFaceScanner:
@@ -45,11 +41,22 @@ class AutoFaceScanner:
         self.max_seconds = float(cfg.get("max_seconds", 6.0))
         self.cooldown_sec = float(cfg.get("cooldown_sec", 30.0))
         self.require_liveness = bool(cfg.get("require_liveness", True))
-        self.scan_hz = float(cfg.get("scan_hz", 5.0))
-        # Attesa massima del battito di ciglia dopo che l'identita' e' certa.
+        # Bypass liveness su match ad alta confidenza (come la schermata
+        # manuale): se la distanza e' molto bassa e il margine ampio, il
+        # blink non viene richiesto. Coerente con FaceScreen._on_scan_result.
+        self.liveness_skip_dist = float(cfg.get("liveness_skip_dist", 0.38))
+        self.liveness_skip_margin = float(cfg.get("liveness_skip_margin", 0.18))
+        self.vote_window = int(cfg.get("vote_window", 5))
+        self.vote_required = int(cfg.get("vote_required", 3))
+        self.vote_min_lead = int(cfg.get("vote_min_lead", 2))
+        self.scan_hz = float(cfg.get("scan_hz", 4.0))
+        # Secondi dedicati al solo ammiccamento dopo che l'identita' e' certa.
+        # Servono perche' il ciclo di scansione, rallentato dal riconoscimento,
+        # campiona gli occhi ~4 volte al secondo: troppo poco per cogliere un
+        # battito di ciglia, che dura fra un decimo e mezzo secondo.
         self.blink_window_sec = float(cfg.get("blink_window_sec", 6.0))
         self._lock = threading.Lock()
-        self._pausa_fino = 0.0
+        self._last_run = 0.0
         self._running = False
 
     def is_running(self) -> bool:
@@ -66,12 +73,17 @@ class AutoFaceScanner:
         Ritorna True se lo scan e' stato avviato."""
         if not self.enabled:
             return False
+        now = time.time()
         with self._lock:
-            if self._running or time.monotonic() < self._pausa_fino:
+            if self._running:
                 return False
-            if self._sm_current() != "home":
+            if now - self._last_run < self.cooldown_sec:
+                return False
+            cur = self._sm_current()
+            if cur != "home":
                 return False
             self._running = True
+            self._last_run = now
         threading.Thread(target=self._run, name="auto-face", daemon=True).start()
         return True
 
@@ -82,7 +94,6 @@ class AutoFaceScanner:
             return
         sess = None
         paused_go2rtc = False
-        pausa = self.cooldown_sec
         try:
             from modules.go2rtc_control import pause_for_camera, resume_after_camera
             from modules.camera_session import PicamSession  # type: ignore
@@ -92,10 +103,108 @@ class AutoFaceScanner:
             if not sess.acquire("face"):
                 LOG.info("auto_face: PicamSession.acquire(face) FAIL")
                 return
-            if not self._scansione(sess, face):
-                pausa = min(pausa, PAUSA_VUOTO_SEC)
         except Exception as e:
-            LOG.warning("auto_face err: %s", e)
+            LOG.info("auto_face acquire err: %s", e)
+            return
+        LOG.info("auto_face: scan avviato (max=%.1fs liveness=%s vote_req=%d)",
+                 self.max_seconds, self.require_liveness, self.vote_required)
+
+        liveness = None
+        lv = self._liveness_cfg()
+        if self.require_liveness:
+            try:
+                from modules.liveness import LivenessChecker
+                liveness = LivenessChecker(ear_threshold=lv["ear"],
+                                           consec_frames=lv["consec"],
+                                           min_blinks=lv["min_blinks"])
+                if not liveness.is_supported():
+                    liveness = None
+            except Exception:
+                liveness = None
+
+        votes = deque(maxlen=self.vote_window)
+        last_match = None
+        deadline = time.time() + self.max_seconds
+        n_frames = 0
+        n_none = 0
+        n_match = 0
+        n_detected = 0
+        try:
+            while time.time() < deadline:
+                rgb = sess.capture("face")
+                if rgb is None:
+                    n_none += 1
+                    time.sleep(1.0 / max(1.0, self.scan_hz))
+                    continue
+                n_frames += 1
+                try:
+                    if liveness is not None:
+                        liveness.update(rgb)
+                except Exception:
+                    pass
+                try:
+                    match = face.scan_frame(rgb)
+                except Exception:
+                    match = None
+                if match:
+                    n_detected += 1
+                if match and match.get("match") is not False and match.get("nome"):
+                    n_match += 1
+                    votes.append(match.get("nome"))
+                    last_match = match
+                else:
+                    votes.append(None)
+                # Soglia
+                c = Counter(v for v in votes if v)
+                if c:
+                    name, cnt = c.most_common(1)[0]
+                    if cnt >= self.vote_required:
+                        if self.vote_min_lead > 0 and len(c) > 1:
+                            second = c.most_common(2)[1][1]
+                            if cnt - second < self.vote_min_lead:
+                                time.sleep(1.0 / max(1.0, self.scan_hz))
+                                continue
+                        target = last_match or {"nome": name}
+                        dist = float(target.get("distance") or 999)
+                        mrg = float(target.get("margin") or 0)
+                        high_conf = (dist <= self.liveness_skip_dist
+                                     and mrg >= self.liveness_skip_margin)
+                        alive = (liveness is None or
+                                 not self.require_liveness or
+                                 high_conf or
+                                 liveness.is_alive(lv["min_blinks"]))
+                        if not alive:
+                            # Identita' certa, manca solo la prova di vita: si
+                            # smette di far girare il riconoscimento e si guarda
+                            # solo l'occhio, alla velocita' della camera.
+                            alive = self._attendi_blink(sess, face, liveness,
+                                                        lv, name, deadline)
+                        if alive:
+                            LOG.info("auto_face: APRO nome=%s voti=%d/%d "
+                                     "dist=%.3f margine=%.3f high_conf=%s "
+                                     "frames=%d detected=%d",
+                                     name, cnt, self.vote_required, dist, mrg,
+                                     high_conf, n_frames, n_detected)
+                            self._open_door(target)
+                            return
+                        else:
+                            LOG.info("auto_face: %s riconosciuto (%d voti) "
+                                     "dist=%.3f margine=%.3f ma liveness non "
+                                     "confermata (%s)",
+                                     name, cnt, dist, mrg,
+                                     self._diag_liveness(liveness))
+                time.sleep(1.0 / max(1.0, self.scan_hz))
+            top = ""
+            top_cnt = 0
+            cc = Counter(v for v in votes if v)
+            if cc:
+                top, top_cnt = cc.most_common(1)[0]
+            LOG.info("auto_face: timeout senza apertura "
+                     "(frames=%d none=%d detected=%d match=%d top=%s/%d "
+                     "vote_req=%d liveness_req=%s %s)",
+                     n_frames, n_none, n_detected, n_match, top or "-",
+                     top_cnt, self.vote_required, self.require_liveness,
+                     self._diag_liveness(liveness))
         finally:
             try:
                 sm = getattr(self.app, "sm", None)
@@ -112,50 +221,85 @@ class AutoFaceScanner:
             except Exception:
                 pass
             if paused_go2rtc:
-                resume_after_camera("auto_face")
-            self._pausa_fino = time.monotonic() + pausa
+                try:
+                    from modules.go2rtc_control import resume_after_camera
+                    resume_after_camera("auto_face")
+                except Exception:
+                    pass
             self._running = False
 
-    def _scansione(self, sess, face) -> bool:
-        """Apre se riconosce qualcuno. Ritorna False se non c'era nessuno."""
-        cfg = dict((getattr(self.app, "cfg", None) or {}).get(
-            "face_recognition") or {})
-        ver = fv.FaceVerifier(face, cfg, self.require_liveness, self.scan_hz)
-        LOG.info("auto_face: scan avviato (max=%.1fs battito=%s voti=%d)",
-                 self.max_seconds, self.require_liveness, ver.richiesti)
-        inizio = time.monotonic()
-        fine = inizio + self.max_seconds
-        attesa = False
-        while time.monotonic() < fine and self._sm_current() in ("home", "screensaver"):
-            rgb = _frame_rgb(sess)
+    def _liveness_cfg(self) -> dict:
+        """Parametri del blink detector, riletti a ogni scan dalla config live.
+
+        Stanno in `face_recognition`, non in `auto_recognize`: sono gli stessi
+        che usa la schermata Volto, e vanno passati al checker perche' i suoi
+        default (soglia 0.21, due frame consecutivi a occhi chiusi) non sono
+        raggiungibili al ritmo di campionamento di questa scansione."""
+        fr = {}
+        try:
+            fr = (getattr(self.app, "cfg", None) or {}).get(
+                "face_recognition") or {}
+        except Exception:
+            fr = {}
+        try:
+            return {
+                "ear": float(fr.get("liveness_ear", 0.18)),
+                "consec": max(1, int(fr.get("liveness_consec", 1))),
+                "min_blinks": max(1, int(fr.get("liveness_min_blinks", 1))),
+            }
+        except Exception:
+            return {"ear": 0.18, "consec": 1, "min_blinks": 1}
+
+    @staticmethod
+    def _diag_liveness(liveness) -> str:
+        if liveness is None:
+            return "liveness=n/d"
+        ear_min = getattr(liveness, "ear_min", None)
+        return ("liveness blink=%d occhi_visti=%d ear_min=%s"
+                % (getattr(liveness, "blinks", 0),
+                   getattr(liveness, "frames_face", 0),
+                   "-" if ear_min is None else "%.3f" % ear_min))
+
+    def _attendi_blink(self, sess, face, liveness, lv: dict, nome: str,
+                       deadline: float) -> bool:
+        """Attende un ammiccamento campionando solo gli occhi.
+
+        Ricontrolla comunque l'identita' ogni mezzo secondo: se davanti alla
+        telecamera resta un'altra persona, o non resta nessuno, si rinuncia,
+        altrimenti si finirebbe per aprire a nome di chi era passato prima."""
+        fine = max(deadline, time.time() + self.blink_window_sec)
+        LOG.info("auto_face: %s riconosciuto, attendo l'ammiccamento "
+                 "(max %.1fs)", nome, fine - time.time())
+        ultimo_controllo = time.time()
+        persi = 0
+        while time.time() < fine:
+            rgb = sess.capture("face")
             if rgb is None:
                 time.sleep(0.05)
                 continue
-            if not ver.frame(rgb):
-                continue
-            if ver.stato == fv.OK:
-                m = ver.match
-                LOG.info("auto_face: APRO nome=%s dist=%.3f margine=%.3f dopo %.1fs (%s)",
-                         m["nome"], float(m.get("distance") or -1),
-                         float(m.get("margin") or -1),
-                         time.monotonic() - inizio, ver.diagnosi())
-                self._open_door(m, ver.battiti)
+            try:
+                liveness.update(rgb)
+            except Exception:
+                pass
+            if liveness.is_alive(lv["min_blinks"]):
                 return True
-            if ver.stato == fv.NON_DISPONIBILE:
-                LOG.warning("auto_face: battito di ciglia non misurabile, non apro")
-                return True
-            if ver.stato == fv.BATTITO and not attesa:
-                attesa = True
-                fine = max(fine, time.monotonic() + self.blink_window_sec)
-                LOG.info("auto_face: %s riconosciuto, attendo il battito di ciglia",
-                         ver.match["nome"])
-            if not ver.n_volti and time.monotonic() - inizio >= VUOTO_SEC:
-                break
-        LOG.info("auto_face: nessuna apertura dopo %.1fs (%s)",
-                 time.monotonic() - inizio, ver.diagnosi())
-        return ver.n_volti > 0
+            if time.time() - ultimo_controllo >= 0.5:
+                ultimo_controllo = time.time()
+                try:
+                    m = face.scan_frame(rgb)
+                except Exception:
+                    m = None
+                stesso = bool(m and m.get("nome") == nome
+                              and m.get("match") is not False)
+                persi = 0 if stesso else persi + 1
+                if persi >= 3:
+                    LOG.info("auto_face: %s non piu' inquadrato, rinuncio "
+                             "all'attesa dell'ammiccamento (%s)",
+                             nome, self._diag_liveness(liveness))
+                    return False
+        return False
 
-    def _open_door(self, match: dict, battiti: Optional[int] = None) -> None:
+    def _open_door(self, match: dict) -> None:
         nome = match.get("nome", "")
         scope = match.get("apre", "porta")
         ctx = getattr(self.app, "ctx", None)
@@ -163,7 +307,6 @@ class AutoFaceScanner:
             ctx.open_access(
                 method="face_auto", user=nome, scope=scope,
                 distance=float(match.get("distance", -1)),
-                liveness_blinks=battiti,
             )
         LOG.info("auto_face: aperto scope=%s nome=%s", scope, nome)
         # UI feedback (deve girare sul thread di Kivy): mostra la stessa
@@ -202,8 +345,8 @@ class AutoFaceScanner:
             saluto = (f"Bentornato {nome_h}" if nome_h else "")
         try:
             result = sm.get_screen("result")
-            titolo = "Cancello aperto" if scope == "cancello" else "Porta aperta"
-            image = "" if scope == "cancello" else "assets/door_open.png"
+            titolo = "Porta aperta" if scope == "porta" else "Cancello aperto"
+            image = "assets/door_open.png" if scope == "porta" else ""
             result.mostra_risultato(success=True, titolo=titolo,
                                     dettaglio=saluto, image_source=image)
             sm.current = "result"

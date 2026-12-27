@@ -25,6 +25,7 @@ import json
 import re
 
 TOPIC_CMD = "videocitofono/cmd"
+TOPIC_LIBRARY = "videocitofono/volti/library"
 MAX_BYTES = 4 * 1024 * 1024  # 4 MB per foto
 
 

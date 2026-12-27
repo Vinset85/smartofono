@@ -17,8 +17,7 @@ import os
 from datetime import datetime, timedelta
 from builtins import open
 
-# Fuori da /config/www: quello che sta li' e' leggibile da Internet senza login.
-REGISTRO_FILE = "/config/videocitofono_registro.json"
+REGISTRO_FILE = "/config/www/registro_videocitofono.json"
 VIDEO_DIR = "/config/www/videocitofono"
 DEFAULT_PURGE_DAYS = 7
 # Tetto disco: se le chiamate non risposte si accumulano prima del purge

@@ -75,6 +75,17 @@ mqtt:
       payload_off: "offline"
       device_class: connectivity
       icon: mdi:doorbell-video
+    - name: "Porta Videocitofono"
+      unique_id: vc_porta_stato
+      state_topic: "videocitofono/porta/stato"
+      availability:
+        - topic: "videocitofono/status"
+          payload_available: "online"
+          payload_not_available: "offline"
+      payload_on: "open"
+      payload_off: "closed"
+      device_class: door
+      icon: mdi:door
     - name: "Stato Chiamata Videocitofono"
       unique_id: vc_stato_chiamata
       state_topic: "videocitofono/chiamata"

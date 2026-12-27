@@ -1,6 +1,6 @@
 """Singleton camera session: gestisce un solo `Picamera2` istanziato dopo
 il boot e fa switch_mode (stop/configure/start) quando si passa fra
-modalita' motion (320x240 YUV @ 2fps) e face (640x480 RGB @ 10-20fps).
+modalita' motion (320x240 YUV @ 2fps) e face (640x480 RGB @ 10fps).
 
 Motivazione: aprire/chiudere ripetutamente Picamera2() su Pi5 lascia la
 libcamera in stato 'Configured' bloccato (errore "Camera __init__ sequence
@@ -44,9 +44,7 @@ MODE_CFG: Dict[str, Dict[str, Any]] = {
     },
     "face": {
         "main": {"size": (640, 480), "format": "RGB888"},
-        # 20 fps per cogliere il battito di ciglia; al buio la camera puo'
-        # scendere fino a 10 per esporre piu' a lungo.
-        "controls": {"FrameDurationLimits": (50000, 100000)},
+        "controls": {"FrameRate": 10.0},
     },
     # Anteprima dashboard HA: JPEG via MQTT, niente WebRTC nel browser.
     "preview": {
@@ -230,8 +228,9 @@ class PicamSession:
         cam.start()
         self._mode = mode
         sz = MODE_CFG[mode]["main"]["size"]
-        LOG.info("PicamSession switched -> mode=%s (%dx%d %s)",
-                 mode, sz[0], sz[1], MODE_CFG[mode]["controls"])
+        fr = MODE_CFG[mode]["controls"]["FrameRate"]
+        LOG.info("PicamSession switched -> mode=%s (%dx%d@%.1ffps)",
+                 mode, sz[0], sz[1], fr)
 
     def _hard_close(self) -> None:
         cam = self._cam

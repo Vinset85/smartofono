@@ -9,25 +9,22 @@ Selezione tramite `face_recognition.engine` in config:
     dlib      ->  forza dlib
     disabled  ->  disabilitato (no scan)
 
-La decisione di aprire, con votazione su piu' frame e battito di ciglia, sta
-in `face_verify`.
+`scan_frame_voted` aggiunge multi-frame voting: richiama il motore N
+volte su frame consecutivi e ritorna il match solo se la maggioranza dei
+voti concorda sullo stesso nome con distance media sotto soglia. Riduce
+drasticamente i falsi positivi.
 """
 from __future__ import annotations
 
 import logging
 import os
 import shutil
+from collections import Counter
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
 LOG = logging.getLogger(__name__)
-
-
-def _esito(res: Any) -> bool:
-    """dlib risponde con {"ok": ...}, ArcFace con un bool: un dict non vuoto
-    e' sempre vero, anche quando dice che l'operazione e' fallita."""
-    return bool(res.get("ok")) if isinstance(res, dict) else bool(res)
 
 
 class FaceEngineFacade:
@@ -86,11 +83,6 @@ class FaceEngineFacade:
         if self.engine_name == "dlib":
             return self.dlib
         return None
-
-    def _sanitize_name(self, nome: str) -> str:
-        """Nome della cartella volto = nome del record PIN abbinato."""
-        s = (nome or "").strip().replace(" ", "_")
-        return "".join(c for c in s if c.isalnum() or c in "_-")[:64]
 
     def list_users(self) -> List[Dict[str, Any]]:
         e = self.active_engine
@@ -156,7 +148,7 @@ class FaceEngineFacade:
             if e is None:
                 continue
             try:
-                if _esito(e.delete_user(nome)):
+                if e.delete_user(nome):
                     ok = True
             except Exception:
                 pass
@@ -167,7 +159,7 @@ class FaceEngineFacade:
         if e is None:
             return False
         try:
-            ok = _esito(e.rename_user(old, new))
+            ok = e.rename_user(old, new)
         except Exception:
             ok = False
         other = self.dlib if e is self.arc else self.arc
@@ -184,7 +176,7 @@ class FaceEngineFacade:
             if e is None:
                 continue
             try:
-                if _esito(e.update_user(nome, **kw)):
+                if e.update_user(nome, **kw):
                     ok = True
             except Exception:
                 pass
@@ -210,24 +202,13 @@ class FaceEngineFacade:
 
     # ---- Recognition ----------------------------------------------------
 
-    @property
-    def can_locate(self) -> bool:
-        return self.engine_name == "arcface"
-
-    def locate(self, rgb, vicino=None):
-        """Riquadro del volto senza riconoscerlo; None con dlib."""
-        return self.arc.locate(rgb, vicino) if self.can_locate else None
-
-    def scan_frame(self, rgb, vicino=None) -> Optional[Dict[str, Any]]:
-        """Frame RGB uint8 (h,w,3). `vicino`: riquadro del volto da seguire."""
+    def scan_frame(self, rgb) -> Optional[Dict[str, Any]]:
+        """Frame RGB uint8 (h,w,3)."""
         e = self.active_engine
         if e is None:
             return None
         try:
-            if e is self.arc:
-                return e.scan_frame(rgb, vicino)
-            # dlib si aspetta BGR (lo riconverte al suo interno).
-            return e.scan_frame(rgb[..., ::-1])
+            return e.scan_frame(rgb)
         except Exception as ex:
             LOG.debug("scan_frame err: %s", ex)
             return None

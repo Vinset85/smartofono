@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import Any, Callable, Dict, Optional
 
 import requests
@@ -42,17 +43,32 @@ class ConnectivityMonitor:
         self._stop = threading.Event()
         self._th: Optional[threading.Thread] = None
         self._mode = "online"
+        self._ha_reachable = True
+        self._pending_calls: list[tuple[str, str]] = []
 
     @property
     def service_mode(self) -> str:
         return self._mode
 
+    @property
+    def ha_reachable(self) -> bool:
+        return self._ha_reachable
+
+    @property
+    def pending_calls_count(self) -> int:
+        return len(self._pending_calls)
+
     def is_online(self) -> bool:
-        # Il giro di controllo passa ogni 15 s: lo stato del broker si guarda
-        # al momento, cosi' il campanello non parte verso il nulla.
-        if self._mode != "online":
-            return False
-        return bool(getattr(self._mqtt, "is_connected", lambda: True)())
+        return self._mode == "online"
+
+    def queue_call(self, camp_id: str, nominativo: str) -> None:
+        self._pending_calls.append((camp_id, nominativo))
+        LOG.info("chiamata accodata (offline): %s (%s)", camp_id, nominativo)
+
+    def pop_pending_calls(self) -> list[tuple[str, str]]:
+        out = list(self._pending_calls)
+        self._pending_calls.clear()
+        return out
 
     def start(self) -> None:
         if self._th and self._th.is_alive():
@@ -86,6 +102,7 @@ class ConnectivityMonitor:
     def _evaluate(self) -> str:
         mqtt_ok = bool(getattr(self._mqtt, "is_connected", lambda: False)())
         ha_ok = self._check_ha()
+        self._ha_reachable = ha_ok
         if mqtt_ok and ha_ok:
             return "online"
         return "limited"

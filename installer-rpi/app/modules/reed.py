@@ -10,6 +10,7 @@ import logging
 import shutil
 import subprocess
 import threading
+import time
 from typing import Any, Callable, Dict, Optional
 
 from modules.door_gpio import apri_gpiochip
@@ -24,6 +25,8 @@ class ReedSwitch:
         self.enabled = bool(cfg.get("enabled", False))
         self.gpio = int(cfg.get("gpio", 27))
         self.nc = bool(cfg.get("nc", True))
+        self.debounce_sec = max(0.0, float(cfg.get("debounce_ms", 0)) / 1000.0)
+        self._poll_sec = max(0.05, float(cfg.get("poll_sec", 0.2 if self.debounce_sec > 0 else 0.4)))
         self._on_change = on_change
         self._lgpio = None
         self._handle = None
@@ -105,6 +108,8 @@ class ReedSwitch:
         return None
 
     def _loop(self) -> None:
+        pending: Optional[str] = None
+        pending_since: float = 0.0
         while not self._stop.is_set():
             high = self._read_high()
             if high is None:
@@ -114,12 +119,31 @@ class ReedSwitch:
             else:
                 nxt = "ok" if high else "open"
             if nxt != self._state:
-                prev = self._state
-                self._state = nxt
-                LOG.warning("Reed %s -> %s (gpio=%s)", prev, nxt, self.gpio)
-                if self._on_change:
-                    try:
-                        self._on_change(nxt)
-                    except Exception as e:
-                        LOG.debug("reed cb err: %s", e)
-            self._stop.wait(0.4)
+                if self.debounce_sec > 0.0 and self._state != "off":
+                    now = time.monotonic()
+                    if pending != nxt:
+                        pending = nxt
+                        pending_since = now
+                    elif (now - pending_since) >= self.debounce_sec:
+                        prev = self._state
+                        self._state = nxt
+                        pending = None
+                        LOG.warning("Reed %s -> %s (gpio=%s)", prev, nxt, self.gpio)
+                        if self._on_change:
+                            try:
+                                self._on_change(nxt)
+                            except Exception as e:
+                                LOG.debug("reed cb err: %s", e)
+                else:
+                    prev = self._state
+                    self._state = nxt
+                    pending = None
+                    LOG.warning("Reed %s -> %s (gpio=%s)", prev, nxt, self.gpio)
+                    if self._on_change:
+                        try:
+                            self._on_change(nxt)
+                        except Exception as e:
+                            LOG.debug("reed cb err: %s", e)
+            else:
+                pending = None
+            self._stop.wait(self._poll_sec)

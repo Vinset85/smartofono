@@ -39,6 +39,14 @@ tamper:
   enabled: false
   gpio: 27
   nc: true
+# Sensore magnetico (reed) stato porta su GPIO22 (pin 15). NC verso massa.
+# Tenere false finché il contatto non è montato: GPIO floating = falsi stati.
+door_sensor:
+  enabled: false
+  gpio: 22
+  nc: true
+  debounce_ms: 400
+  topic: videocitofono/porta/stato
 ui:
   fullscreen: true
   cursor: false

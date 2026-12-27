@@ -257,6 +257,12 @@ class AppContext:
                 pass
 
         threading.Thread(target=_notify, daemon=True, name="open-ha").start()
+        if scope == "porta":
+            target = getattr(self, "app", self)
+            try:
+                target._last_door_unlock_ts = time.monotonic()
+            except Exception:
+                pass
         LOG.info("open_access method=%s scope=%s user=%s gpio=%s",
                  method, scope, user, gpio_ok)
         return gpio_ok
@@ -334,6 +340,11 @@ class VideocitofonoApp(App):
             self.cfg.get("tamper") or {},
             on_change=self._on_tamper,
         )
+        self.door_sensor = ReedSwitch(
+            self.cfg.get("door_sensor") or {},
+            on_change=self._on_door_sensor,
+        )
+        self._last_door_unlock_ts = 0.0
         bootstrap_users(self.cfg["pin"])
         self.pin_manager = PinManager(self.cfg["pin"])
         # Engine facciale: facade che sceglie tra ArcFace e dlib in base
@@ -1436,6 +1447,7 @@ class VideocitofonoApp(App):
         self._publish_volti_library()
         self._publish_nfc_library()
         self._publish_guest_pin_list()
+        self._publish_door_sensor_state()
 
     def _handle_chiamata(self, stato: str) -> None:
         """MQTT `videocitofono/chiamata`:
@@ -1460,6 +1472,8 @@ class VideocitofonoApp(App):
         # se attivo: il rispondente ha chiuso o aperto porta -> nessuna
         # voce piu' in arrivo. Idempotente.
         try:
+            if stato == "porta_aperta":
+                self._last_door_unlock_ts = time.monotonic()
             if stato in ("annullata", "porta_aperta", "terminata"):
                 if getattr(self, "webrtc_audio", None) and self.webrtc_audio.active:
                     self.webrtc_audio.stop()
@@ -2002,6 +2016,51 @@ class VideocitofonoApp(App):
                 LOG.warning("tamper evento err: %s", e)
         Clock.schedule_once(_pub, 0)
 
+    def _door_sensor_mapped(self, state: str) -> str:
+        if state == "open":
+            return "open"
+        if state == "ok":
+            return "closed"
+        return state
+
+    def _publish_door_sensor_state(self, state: Optional[str] = None) -> None:
+        ds = getattr(self, "door_sensor", None)
+        if ds is None or not getattr(ds, "enabled", False):
+            return
+        raw = state if state is not None else ds.status()
+        if raw == "off":
+            return
+        mapped = self._door_sensor_mapped(raw)
+        topic = str((self.cfg.get("door_sensor") or {}).get(
+            "topic", "videocitofono/porta/stato"))
+        try:
+            self.mqtt.publish(topic, mapped, retain=True)
+        except Exception as e:
+            LOG.warning("door_sensor publish err: %s", e)
+
+    def _on_door_sensor(self, state: str) -> None:
+        def _pub(*_):
+            try:
+                self._publish_door_sensor_state(state)
+                gpio = getattr(self.door_sensor, "gpio", 22)
+                mapped = self._door_sensor_mapped(state)
+                self.mqtt.publish_evento(
+                    "porta_stato",
+                    {"stato": mapped, "gpio": gpio},
+                )
+                if mapped == "open":
+                    if getattr(self.sm, "current", "") == "calling":
+                        self._handle_chiamata("terminata")
+                    last_u = getattr(self, "_last_door_unlock_ts", 0.0)
+                    if (time.monotonic() - last_u) > 45.0:
+                        self.mqtt.publish_evento(
+                            "porta_aperta_senza_sblocco",
+                            {"gpio": gpio},
+                        )
+            except Exception as e:
+                LOG.warning("door_sensor evento err: %s", e)
+        Clock.schedule_once(_pub, 0)
+
     def _health_camera_status(self) -> str:
         cur = getattr(self.sm, "current", "") if getattr(self, "sm", None) else ""
         if cur in ("calling", "conversation", "face"):
@@ -2086,6 +2145,11 @@ class VideocitofonoApp(App):
             subs["tamper_status"] = "off"
         else:
             subs["tamper_status"] = reed.status()
+        ds = getattr(self, "door_sensor", None)
+        if ds is None or not getattr(ds, "enabled", False):
+            subs["door_state"] = "off"
+        else:
+            subs["door_state"] = self._door_sensor_mapped(ds.status())
         subs["mqtt_connected"] = bool(self.mqtt.is_connected())
         conn = getattr(self, "connectivity", None)
         if conn is not None:
@@ -3299,6 +3363,11 @@ class VideocitofonoApp(App):
         try:
             if getattr(self, "reed", None):
                 self.reed.stop()
+        except Exception:
+            pass
+        try:
+            if getattr(self, "door_sensor", None):
+                self.door_sensor.stop()
         except Exception:
             pass
         try:

@@ -80,7 +80,7 @@ def main() -> int:
 
     frasi: set[str] = set()
     for nome, genere in persone():
-        for (_slot, g), templates in _TEMPLATES.items():
+        for (slot, g), templates in _TEMPLATES.items():
             if g and g != genere:
                 continue
             for tpl in templates:

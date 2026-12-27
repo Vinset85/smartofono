@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
 
 from kivy.clock import Clock
 from kivy.metrics import dp
@@ -9,7 +11,6 @@ from kivy.properties import BooleanProperty, NumericProperty, StringProperty
 
 from modules.greetings import build_greeting
 from modules.access_icons import resolve_access_icon
-from modules.nfc_reader import uid_casuale
 from .bg_screen import BgScreen
 
 LOG = logging.getLogger(__name__)
@@ -151,14 +152,12 @@ class NfcScreen(BgScreen):
         Clock.schedule_once(lambda *_: self._go_result_unknown(uid_s), 0)
 
     def _go_result_unknown(self, uid_s: str) -> None:
-        telefono = uid_casuale(uid_s)
         try:
             result = self.manager.get_screen("result")
             result.mostra_risultato(
                 success=False,
-                titolo="Usa il badge" if telefono else "Tag NFC non riconosciuto",
-                dettaglio=("Il telefono non può essere usato come badge" if telefono
-                           else self.dettaglio or "Avvicina un badge registrato"),
+                titolo="Tag NFC non riconosciuto",
+                dettaglio=self.dettaglio or "Avvicina un badge registrato",
                 image_source="assets/icons8-high-risk-500.png",
                 image_scale=0.50,
             )
@@ -184,8 +183,8 @@ class NfcScreen(BgScreen):
         saluto = build_greeting(nome_h, genere) if nome_h else ""
         try:
             result = self.manager.get_screen("result")
-            titolo = "Cancello aperto" if scope == "cancello" else "Porta aperta"
-            image = "" if scope == "cancello" else "assets/door_open.png"
+            titolo = "Porta aperta" if scope == "porta" else "Cancello aperto"
+            image = "assets/door_open.png" if scope == "porta" else ""
             result.mostra_risultato(
                 success=True,
                 titolo=titolo,
@@ -207,7 +206,7 @@ class NfcScreen(BgScreen):
                 ctx.sound.play("success")
         except Exception:
             pass
-        LOG.info("NFC UI ok scope=%s utente=%s", scope, nome)
+        LOG.info("NFC UI ok scope=%s rest_ok=%s utente=%s", scope, rest_ok, nome)
 
     def go_home(self) -> None:
         self.app_ctx.activity_touch()

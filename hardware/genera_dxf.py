@@ -525,7 +525,7 @@ def telaio_portante() -> None:
         "  O1.60 = M2 camera (4), O2.05 = M2.5 Pi (4) e squadretta (2),",
         "  O2.50 = M3 altoparlante (3) e lettore NFC (2).",
         "  (le sedi magnete e i fori perno stanno sul layer TAGLIO)",
-        "  I due M2.5 della squadretta sono CIECHI dal retro,",
+        f"  I due M2.5 della squadretta sono CIECHI dal retro,",
         f"  profondi {p.STAFFA_FORO_PROF:.1f} su {p.TELAIO_S:.0f}: passanti,"
         " la vite tocca il pannello.",
         "LAYER INGOMBRI: sagome dei componenti, riferimento di montaggio",
@@ -1243,7 +1243,7 @@ def gruppo_display() -> None:
     etichetta(p.DRIVER_X, p.DRIVER_Y - 18,
               ["HDMI-A e USB-C girati verso", "l'interno del vano"], "TAGLIO")
     etichetta(p.TERMINALE_X, p.TERMINALE_Y + 6, [
-        "schedina terminale,",
+        f"schedina terminale,",
         f"{p.TERMINALE_L:.0f} x {p.TERMINALE_H:.0f}, anche lei in piedi"])
     etichetta(p.TERMINALE_X + 10, p.TERMINALE_Y - 10, [
         f"flat largo: {corsa_d:.0f} mm da coprire,",
@@ -1256,7 +1256,7 @@ def gruppo_display() -> None:
         f"d'aria, ne ha {p.FLAT_PANNELLO_LUNG:.0f} ma con curve"],
         "FILETTATURA")
     etichetta(0, p.DISPLAY_MODULO_Y0 + 14, [
-        "la coda ripiegata,",
+        f"la coda ripiegata,",
         f"{p.DISPLAY_CODA_L:.0f} x {p.DISPLAY_CODA_H:.0f}"])
     etichetta(0, p.DISPLAY_MODULO_Y0 + 90, ["display 70 x 125"], "SMOKE")
     etichetta(-20, p.PI_Y0 + 42, ["il Raspberry, e sotto di lui",
@@ -1399,7 +1399,7 @@ def pezzi_minori() -> None:
         "appoggia dentro: dall'altra parte, verso il Pi,",
         "non ci sarebbe stato il plug HDMI.",
         "",
-        "L'ala corta si avvita al retro del telaio con due",
+        f"L'ala corta si avvita al retro del telaio con due",
         f"viti M2.5 in fori CIECHI, profondi"
         f" {p.STAFFA_FORO_PROF:.1f} su {p.TELAIO_S:.0f}:",
         "cadono nell'ombra del display, che corre a 1 mm",

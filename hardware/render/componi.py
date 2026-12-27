@@ -486,7 +486,10 @@ def scorcio(im: Image.Image, x_spigolo: int) -> None:
 
 
 def salva(im: Image.Image, nome: str) -> None:
-    im.save(QUI / nome, quality=93, subsampling=0, optimize=True)
+    cartella = QUI / "scala"
+    cartella.mkdir(exist_ok=True)
+    for percorso in (QUI / nome, cartella / nome):
+        im.save(percorso, quality=93, subsampling=0, optimize=True)
     print(f"  {nome}  {im.size[0]}x{im.size[1]}")
 
 

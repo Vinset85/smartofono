@@ -23,15 +23,15 @@ Sicurezza: POST /token richiede TOKEN_ISSUER_SECRET (header X-VC-Token).
 Senza secret l'issuer risponde 503, salvo ALLOW_INSECURE_TOKEN_ISSUER=1
 (solo lab). WAN passa da Caddy in HTTPS.
 
-Gli endpoint /egress/* sono sempre autenticati con EGRESS_SECRET e bloccati
-da Caddy sulla WAN, perche' avviano scritture su disco.
+Gli endpoint /egress/* invece sono sempre autenticati con EGRESS_SECRET e
+bloccati da Caddy sulla WAN: avviano scritture su disco, quindi non possono
+restare aperti come /token.
 """
 from __future__ import annotations
 
-import hmac
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
 import aiohttp
@@ -47,8 +47,6 @@ TOKEN_ISSUER_SECRET = os.environ.get("TOKEN_ISSUER_SECRET", "").strip()
 ALLOW_INSECURE_TOKEN_ISSUER = os.environ.get(
     "ALLOW_INSECURE_TOKEN_ISSUER", ""
 ).strip().lower() in ("1", "true", "yes")
-# Un token rubato non deve valere per sempre: le card ne chiedono al piu' 2 ore.
-TTL_MAX_SECONDS = 7200
 # URL pubblico (passa da Caddy edge :443, wss same-origin con HA frontend).
 ## NB: il path NON deve includere `/rtc` finale. Il client SDK livekit-client
 ## 2.x appende `/rtc` da solo a wsUrl quando apre la signaling websocket
@@ -82,13 +80,7 @@ _FILENAME_RE = re.compile(r"^[0-9A-Za-z_-]{1,64}\.mp4$")
 # Le API egress non devono mai bloccare l'automation HA della chiamata.
 _EGRESS_TIMEOUT = aiohttp.ClientTimeout(total=8)
 
-# Niente /docs e /openapi.json: il servizio e' raggiungibile da Internet.
-app = FastAPI(
-    title="Videocitofono LiveKit Token Issuer",
-    docs_url=None,
-    redoc_url=None,
-    openapi_url=None,
-)
+app = FastAPI(title="Videocitofono LiveKit Token Issuer")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -157,7 +149,7 @@ def issue_token(
     if not TOKEN_ISSUER_SECRET:
         if not ALLOW_INSECURE_TOKEN_ISSUER:
             raise HTTPException(503, "TOKEN_ISSUER_SECRET non configurato")
-    elif not _segreto_ok(x_vc_token, TOKEN_ISSUER_SECRET):
+    elif not x_vc_token or x_vc_token != TOKEN_ISSUER_SECRET:
         raise HTTPException(401, "token issuer non autorizzato")
     if not req.identity or not req.room:
         raise HTTPException(400, "identity e room obbligatori")
@@ -184,13 +176,9 @@ def issue_token(
     )
 
 
-def _seconds_to_ttl(seconds: int) -> timedelta:
-    return timedelta(seconds=min(max(60, seconds), TTL_MAX_SECONDS))
-
-
-def _segreto_ok(ricevuto: Optional[str], atteso: str) -> bool:
-    """Confronto a tempo costante, su byte per accettare anche i non ASCII."""
-    return hmac.compare_digest((ricevuto or "").encode(), atteso.encode())
+def _seconds_to_ttl(seconds: int):
+    from datetime import timedelta
+    return timedelta(seconds=max(60, seconds))
 
 
 # --------------------------- egress -----------------------------------------
@@ -199,7 +187,7 @@ def _segreto_ok(ricevuto: Optional[str], atteso: str) -> bool:
 def _require_egress_auth(secret: Optional[str]) -> None:
     if not EGRESS_SECRET:
         raise HTTPException(503, "egress disabilitato: EGRESS_SECRET non impostato")
-    if not _segreto_ok(secret, EGRESS_SECRET):
+    if not secret or secret != EGRESS_SECRET:
         raise HTTPException(401, "egress non autorizzato")
 
 
@@ -286,7 +274,7 @@ async def egress_start(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(502, f"start egress fallito: {e}") from e
+        raise HTTPException(502, f"start egress fallito: {e}")
     finally:
         await lkapi.aclose()
     return EgressStartResponse(
@@ -319,7 +307,7 @@ async def egress_stop(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(502, f"stop egress fallito: {e}") from e
+        raise HTTPException(502, f"stop egress fallito: {e}")
     finally:
         await lkapi.aclose()
     return EgressStopResponse(stopped=stopped)

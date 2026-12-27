@@ -7,9 +7,6 @@ secrets.yaml
 .env.*
 installer-ha/livekit/.secrets
 
-# Nomi e dominio veri, messi dal deploy al posto dei segnaposto
-installer-ha/personale.json
-
 # Documentazione di lavoro dell'impianto reale: contiene credenziali, token,
 # la topologia della rete di casa e i backup di Home Assistant (centinaia di
 # MB). Niente di tutto questo serve a chi replica il progetto.
@@ -24,7 +21,6 @@ __pycache__/
 .venv-cad/
 venv/
 .pytest_cache/
-.ruff_cache/
 
 # OS
 .DS_Store
@@ -50,7 +46,7 @@ snapshots/
 
 # Output rigenerabili dei CAD: restano in repo perche' servono a chi manda in
 # produzione senza installare la toolchain. Se preferisci un repo leggero,
-# scommenta queste righe e rigenera con i comandi in README.md
+# scommenta queste righe e rigenera con ./hardware/genera-tutto.sh
 # hardware/cad/*.dxf
 # hardware/stl/*.stl
 # hardware/anteprime/*.png

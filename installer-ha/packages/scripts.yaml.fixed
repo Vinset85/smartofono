@@ -4,7 +4,7 @@ cancello_ingresso:
     metadata: {}
     data: {}
     target:
-      entity_id: switch.sonoff_1000000000_3
+      entity_id: switch.sonoff_10023adcda_3
   alias: Cancello Ingresso
   description: ''
   icon: mdi:boom-gate-outline
@@ -14,7 +14,7 @@ cancello_strada:
     metadata: {}
     data: {}
     target:
-      entity_id: switch.sonoff_1000000000_4
+      entity_id: switch.sonoff_10023adcda_4
   alias: Cancello Strada
   description: ''
   icon: mdi:boom-gate

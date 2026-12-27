@@ -1,4 +1,4 @@
-"""Widget riutilizzabili: pulsanti a vetro, tasti PIN, card campanello."""
+"""Widget riutilizzabili: RoundButton, CallButton, PlaceholderScreen base."""
 from __future__ import annotations
 
 from kivy.properties import ColorProperty, ListProperty, StringProperty
@@ -7,6 +7,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 
 from modules.touch_controller import SafeTouchMixin
+from .bg_screen import BgScreen
 from .icons import VectorIcon  # noqa: F401  registrato per uso in KV
 
 
@@ -46,3 +47,12 @@ class GlassNumButton(SafeButtonBehavior, Button):
 class PinActionButton(SafeButtonBehavior, Button):
     """Tasti azione PIN (X, backspace): anti-ghost senza bloccare i numeri."""
     touch_profile = "action"
+
+
+class PlaceholderScreenBase(BgScreen):
+    """Base per schermate placeholder (NFC)."""
+    titolo = StringProperty("")
+    icona_emoji = StringProperty("")
+    icon_type = StringProperty("")
+    sottotitolo = StringProperty("")
+    nota = StringProperty("")

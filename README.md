@@ -35,6 +35,28 @@ perché è in [hardware/README.md](hardware/README.md#acqua-e-polvere-ip44-non-i
 
 ---
 
+## Funzionalità e potenzialità
+
+### Videochiamata e audio bidirezionale
+- **Chiamata audio/video in tempo reale (LiveKit WebRTC)** con simulcast H.264, bassa latenza e cancellazione eco (AEC PipeWire) sul pannello.
+- **Notifiche istantanee su smartphone e tablet** con **foto del visitatore** allegata e risposta diretta da Home Assistant (con gestione autoplay anche su iOS in risparmio energetico).
+- **Un solo rispondente alla volta**, ripresa automatica in caso di breve caduta di rete, timeout di sicurezza e **registro chiamate** con storico eventi e clip video.
+- **Voce guida italiana naturale** (`it-IT-IsabellaNeural` con cache locale e fallback offline Piper) e saluti personalizzati per ogni utente.
+
+### Controllo accessi multi-modalità
+- **PIN personali e PIN ospiti a scadenza** (creabili da Home Assistant o dal pannello Admin), con verifica in background, rifiuto codici banali e blocco progressivo anti-brute-force con notifica.
+- **Badge NFC (PN532)**: apertura istantanea, iscrizione guidata da pannello e filtro anti-UID casuali dei telefoni.
+- **Riconoscimento facciale locale** (ArcFace / dlib) con **anti-spoofing (battito di ciglia)** e **illuminazione schermo automatica al buio**.
+- **Funzionamento autonomo anche senza Home Assistant**: relè porta/cancello su GPIO locale, PIN/NFC/volto e audio funzionano anche a server spento o rete assente.
+
+### Sicurezza, sensori e affidabilità
+- **Sensore porta aperta (`GPIO 22`, NC con debounce)**: stato porta in tempo reale in Home Assistant (`binary_sensor.porta_videocitofono`), **avviso se la porta resta aperta oltre 3 minuti** (con rimozione automatica alla chiusura), **alert apertura senza sblocco** e **chiusura immediata della chiamata** quando il visitatore entra fisicamente.
+- **Antimanomissione (`GPIO 27`, NC)**: allarme immediato in caso di apertura della cassa o taglio cavo.
+- **Diagnostica continua e watchdog**: monitoraggio temperatura, alimentazione, over-current USB, stato camera/NFC/MQTT/LiveKit e recupero automatico dei sottosistemi.
+- **Backup automatici** giornalieri di configurazione, utenti, badge e volti.
+
+---
+
 ## Com'è fatto
 
 ```

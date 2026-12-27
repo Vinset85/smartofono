@@ -39,7 +39,6 @@ videocitofono) parlano un solo origin pubblico:
   - frontend HA: `/`
   - LiveKit signaling: `wss://.../livekit/rtc`
   - Token JWT: `https://.../livekit-token/token`
-  - anteprima dal vivo: `/go2rtc/api/stream.mp4`, solo con `authSig` firmata da HA
 - **RPi (LAN-only)**: parla in chiaro al miniPC HA per evitare il giro di Caddy
   - Token: `http://192.168.1.160:8081/token` (`prefer_lan: true`)
   - LiveKit ws: `ws://192.168.1.160:7880`
@@ -49,11 +48,9 @@ videocitofono) parlano un solo origin pubblico:
 | File | Ruolo |
 |------|-------|
 | `Caddyfile` | Reverse proxy edge: HA + LiveKit + token issuer su 1 origin |
-| `egress.yaml` | Registrazione delle chiamate in MP4 |
+| `docker-compose.yml` | Stack: redis, livekit 1.13.10, egress 1.15.0, token-issuer, caddy |
 | `livekit.yaml` | Config LiveKit Server (porte, TURN, key/secret, room policy, RTC) |
-| `start.sh` | Avvia i cinque contenitori con `docker run` (HAOS non ha docker-compose) |
-| `restart-issuer.sh` | Ricostruisce solo il token issuer, senza toccare il resto |
-| `.secrets.example` | Modello dei segreti, da copiare in `/addons/livekit/.secrets` |
+| `start.sh` | Deploy idempotente via `docker run` (HAOS non ha docker-compose) |
 | `token_issuer/Dockerfile` | Immagine `videocitofono-token-issuer:1` (pip al build, non all'avvio) |
 | `token_issuer/issuer.py` | FastAPI: firma JWT LiveKit con prefer_lan toggle |
 
@@ -104,14 +101,16 @@ Dal repo, sul Mac:
 
 ```bash
 cd installer-ha
-./scripts/deploy-livekit-stack.sh
+HA_PASS='LA_TUA_PASSWORD_HA' ./scripts/deploy-livekit-stack.sh
 ```
 
-La prima volta servono i segreti sull'host, in `/addons/livekit/.secrets`
-(`chmod 600`), dal modello `.secrets.example`. Lo script copia la
-configurazione, ci mette la chiave vera al posto del segnaposto, avvia i
-contenitori e controlla che rispondano. Le chiamate restano ferme per una
-ventina di secondi.
+Lo script:
+
+1. SCP della cartella `installer-ha/livekit/` in `/tmp/livekit/` su HA host
+2. Install in `/mnt/data/supervisor/addons/local/livekit/` (path persistente HAOS)
+3. Lancia `start.sh` che fa `docker run` dei 3 container in `network=host`
+4. SCP di `installer-ha/www/vc-livekit.js` in `/config/www/`
+5. Verifica health endpoints
 
 ## Verifica post-deploy
 
@@ -123,7 +122,7 @@ curl http://192.168.1.160:7880/
 
 # WAN (dal cellulare in 4G o dal Mac in tethering):
 curl https://casa-esempio.duckdns.org/livekit-token/health
-# atteso: {"ok":true,"ws_url":"wss://casa-esempio.duckdns.org/livekit","ws_url_lan":"ws://192.168.1.160:7880"}
+# atteso: {"ok":true,"ws_url":"wss://casa-esempio.duckdns.org/livekit/rtc","ws_url_lan":"ws://192.168.1.160:7880"}
 ```
 
 Browser di un tablet (DevTools console su `https://casa-esempio.duckdns.org`):
@@ -132,7 +131,7 @@ Browser di un tablet (DevTools console su `https://casa-esempio.duckdns.org`):
 vcLK.diagnostics()
 // { secure: true, proto: "https:", origin: "https://casa-esempio.duckdns.org",
 //   hasGUM: true, tokenUrl: ".../livekit-token/token",
-//   wsUrl: "wss://casa-esempio.duckdns.org/livekit", sdkLoaded: false,
+//   wsUrl: "wss://casa-esempio.duckdns.org/livekit/rtc", sdkLoaded: false,
 //   active: false }
 ```
 
@@ -150,12 +149,14 @@ Per l'app HA Companion: in `Impostazioni → Companion App → Server → URL` m
 
 ## Credenziali
 
-Nei file del repository c'è solo il segnaposto. I valori veri stanno in
-`/addons/livekit/.secrets` sull'host e il deploy li inserisce da lì. Per cambiare
-la chiave di LiveKit: `openssl rand -hex 32`, mettila in `LIVEKIT_API_SECRET` e
-rilancia `deploy-livekit-stack.sh`. `TOKEN_ISSUER_SECRET` va cambiato anche sul
-Raspberry (`VC_LK_TOKEN_SECRET`) e in `videocitofono_lk_token` di `secrets.yaml`;
-`EGRESS_SECRET` anche in `vc_egress_secret` di `secrets.yaml`.
+`livekit.yaml`:
+- API key: `videocitofono`
+- API secret: `SOSTITUISCI_CON_IL_TUO_LIVEKIT_API_SECRET`
+
+⚠️ Le credenziali sono in chiaro nel container `token-issuer` come ENV. Per
+ruotarle: `openssl rand -hex 32`, aggiorna `livekit.yaml` (`keys:`) e
+`docker-compose.yml`/`start.sh` (`LIVEKIT_API_SECRET`), poi `start.sh` (riavvia
+i container).
 
 ## Troubleshooting
 

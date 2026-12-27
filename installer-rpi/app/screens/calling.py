@@ -4,7 +4,7 @@ grande "Chiamata in corso", nominativo del campanello, timer e bottone
 
 Niente preview camera in questa schermata: il visitatore vede solo il
 testo + bottone (UI minimal/visibile a distanza). La camera viene gia'
-trasmessa via LiveKit alla dashboard HA del rispondente.
+trasmessa via go2rtc al popup HA del rispondente.
 
 Quando il rispondente preme "videocamera" da HA arriva MQTT
 `videocitofono/responder/video=on` -> si passa a ConversationScreen che
@@ -31,7 +31,7 @@ class CallingScreen(BgScreen):
     # popup HA (feedback visivo prima della chiusura automatica).
     title_text = StringProperty("Chiamata in corso")
 
-    TIMEOUT_SEC = 60  # squillo senza risposta
+    TIMEOUT_SEC = 60  # auto-annulla dopo 60s senza interazione
     PORTA_APERTA_HOLD_SEC = 3  # mostra "Porta aperta" prima di chiudere
 
     def __init__(self, app_ctx, bg_source: str | None = None, **kw):
@@ -42,11 +42,9 @@ class CallingScreen(BgScreen):
         self._tick_event = None
         self._porta_event = None  # Clock.schedule_once per chiusura post-apertura
         self._annulling = False
-        self.risposto = False  # risposta solo audio: si resta su questa schermata
 
     def on_pre_enter(self, *_):
         self._annulling = False
-        self.risposto = False
         self.app_ctx.touch.unlock("annulla_chiamata")
 
     def imposta_chiamata(self, campanello_id: str, nominativo: str) -> None:
@@ -83,8 +81,7 @@ class CallingScreen(BgScreen):
         elapsed = int(time.time() - self._t0)
         m, s = divmod(elapsed, 60)
         self.timer_text = f"{m:02d}:{s:02d}"
-        # Dopo la risposta il limite lo tiene main._sorveglia_chiamata.
-        if elapsed >= self.TIMEOUT_SEC and not self.risposto:
+        if elapsed >= self.TIMEOUT_SEC:
             self.annulla(timeout=True)
 
     def annulla(self, timeout: bool = False) -> None:
@@ -100,10 +97,7 @@ class CallingScreen(BgScreen):
         # binary_sensor in HA torna off su questo payload.
         self.app_ctx.mqtt.publish_chiamata("annullata", self._campanello_id)
         try:
-            if timeout:
-                self.manager.get_screen("home").avvisa_chiamata("Nessuna risposta")
-            else:
-                self.manager.current = "home"
+            self.manager.current = "home"
         except Exception as e:
             LOG.error("transition home err: %s", e)
 
@@ -112,10 +106,7 @@ class CallingScreen(BgScreen):
         schermata; l'audio del rispondente arriva via LiveKitSubscribeClient
         gia' avviato in on_pre_enter."""
         LOG.info("mostra_risposto_audio")
-        self.risposto = True
-        self._t0 = time.time()
         self.title_text = "Conversazione audio"
-        self._update_timer()
 
     def mostra_porta_aperta(self) -> None:
         """Mostra la schermata 'Porta aperta' (stessa di apertura via PIN):

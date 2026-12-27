@@ -45,14 +45,6 @@ class MqttPublisher:
             )
         except Exception as e:
             LOG.warning("MQTT will_set fallito: %s", e)
-        # Broker spento all'avvio o caduto dopo: paho riprova da solo, con
-        # attesa crescente ma mai oltre 30 s. La coda e' limitata: senza HA
-        # per giorni non deve crescere all'infinito.
-        try:
-            self._client.reconnect_delay_set(min_delay=1, max_delay=30)
-            self._client.max_queued_messages_set(200)
-        except Exception as e:
-            LOG.warning("MQTT opzioni riconnessione: %s", e)
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
         self._client.on_message = self._on_message
@@ -192,12 +184,6 @@ class MqttPublisher:
         topic_chiamata = self.cfg.get("topic_chiamata", "videocitofono/chiamata")
         # Per responder_video/audio il payload e' "on"/"off" (non JSON).
         # Lo gestiamo prima per evitare il JSON parse warning.
-        # Un messaggio retained e' lo stato di prima (riavvio, corrente mancata
-        # durante una chiamata), non un evento: non deve aprire schermate.
-        if getattr(msg, "retain", False) and msg.topic in (
-                topic_responder_video, topic_responder_audio, topic_chiamata):
-            LOG.info("MQTT retained ignorato su %s", msg.topic)
-            return
         if msg.topic == topic_responder_video:
             raw = (msg.payload or b"").decode(errors="ignore").strip().lower()
             try:
@@ -258,23 +244,19 @@ class MqttPublisher:
 
     def start(self) -> None:
         try:
-            # connect_async + loop_start: non blocca l'avvio e, se il broker
-            # non c'e' ancora, si collega appena compare.
-            self._client.connect_async(
-                self.cfg["broker"], int(self.cfg.get("port", 1883)), 30)
+            self._client.connect(self.cfg["broker"], self.cfg.get("port", 1883), 30)
             self._client.loop_start()
         except Exception as e:
-            LOG.error("MQTT avvio fallito: %s", e)
+            LOG.error("MQTT connect failed: %s", e)
 
     def stop(self) -> None:
         # Offline esplicito su shutdown pulito (il LWT NON viene inviato dal
         # broker quando il disconnect e' regolare): pubblichiamo "offline"
         # retain e lasciamo un attimo al loop per il flush prima di chiudere.
         try:
-            if self.is_connected():
-                self._client.publish(self._status_topic, "offline", qos=1, retain=True)
-                import time as _t
-                _t.sleep(0.3)
+            self._client.publish(self._status_topic, "offline", qos=1, retain=True)
+            import time as _t
+            _t.sleep(0.3)
         except Exception:
             pass
         try:
@@ -294,11 +276,6 @@ class MqttPublisher:
             audit(LOG, "chiamata", stato=payload, campanello=campanello or "")
         except Exception:
             pass
-        # Senza broker non si accoda: al ritorno HA squillerebbe per una
-        # visita vecchia. Alla connessione main ripubblica lo stato attuale.
-        if not self.is_connected():
-            LOG.warning("MQTT assente: chiamata=%s non inviata", payload)
-            return
         # Retain: dopo un restart HA il binary_sensor non resta
         # unavailable fino al prossimo campanello.
         self._publish(topic, msg, retain=True)
@@ -308,13 +285,7 @@ class MqttPublisher:
         import time as _t
         msg = json.dumps({"metodo": metodo, "utente": utente, "scope": scope,
                           "ts": int(_t.time())})
-        # HA apre il cancello a ogni messaggio su questo topic: consegnarlo in
-        # ritardo vorrebbe dire aprire quando non c'e' piu' nessuno. Quindi mai
-        # in coda, e QoS 0 perche' paho non lo ritrasmetta alla riconnessione.
-        if not self.is_connected():
-            LOG.warning("MQTT assente: apertura solo locale (%s)", metodo)
-            return
-        self._publish(topic, msg, qos=0)
+        self._publish(topic, msg)
 
     def publish_evento(self, tipo: str, dati: Dict[str, Any] | None = None) -> None:
         topic = self.cfg["topic_evento"]
@@ -323,11 +294,6 @@ class MqttPublisher:
 
     def publish(self, topic: str, msg, retain: bool = False, qos: int = 1) -> None:
         """Publish pubblico: usato da HealthReporter, UnknownTracker, ecc."""
-        # Gli stati retained vengono ripubblicati alla connessione: accodarli
-        # riempirebbe la coda di copie vecchie al posto degli eventi veri.
-        if retain and not self.is_connected():
-            LOG.debug("MQTT assente: stato %s non accodato", topic)
-            return
         try:
             r = self._client.publish(topic, msg, qos=qos, retain=bool(retain))
             if isinstance(msg, (bytes, bytearray)):
@@ -339,10 +305,9 @@ class MqttPublisher:
         except Exception as e:
             LOG.error("MQTT publish error: %s", e)
 
-    def _publish(self, topic: str, msg: str, retain: bool = False,
-                 qos: int = 1) -> None:
+    def _publish(self, topic: str, msg: str, retain: bool = False) -> None:
         try:
-            r = self._client.publish(topic, msg, qos=qos, retain=retain)
+            r = self._client.publish(topic, msg, qos=1, retain=retain)
             LOG.info("MQTT pub %s = %s (retain=%s rc=%s)", topic, msg, retain, r.rc)
         except Exception as e:
             LOG.error("MQTT publish error: %s", e)

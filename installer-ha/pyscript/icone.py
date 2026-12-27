@@ -13,6 +13,7 @@ I file sono accessibili via HTTP HA come /local/vc-icone/<nome>, cosi' il
 RPi puo' scaricarli senza credenziali (within LAN).
 """
 import base64
+import json
 import os
 import re
 from builtins import open
@@ -20,13 +21,6 @@ from builtins import open
 ICONE_DIR = "/config/www/vc-icone"
 ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_BYTES = 4 * 1024 * 1024  # 4 MB per icona (sono piccole)
-# Resti di funzioni ritirate: non devono comparire nei selettori.
-SKIP_FILES = {
-    "icons8-fingerprint-100.png",
-    "icons8-rfid-signal-100.png",
-    "icons8-rfid-signal-500.png",
-    "icons8-rfid-250.png",
-}
 SELECT_ENTITIES = [
     "input_select.videocitofono_campanello1_icona",
     "input_select.videocitofono_campanello2_icona",
@@ -52,8 +46,7 @@ def _scan_files():
         names = []
         for fn in sorted(os.listdir(ICONE_DIR)):
             ext = os.path.splitext(fn)[1].lower()
-            if (ext in ALLOWED_EXT and not fn.startswith(".")
-                    and fn not in SKIP_FILES):
+            if ext in ALLOWED_EXT and not fn.startswith("."):
                 names.append(fn)
         return names
     except Exception as e:

@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  const VC_PREV_BUILD = 'vc-livekit-preview 2026.12.26-1';
+  const VC_PREV_BUILD = 'vc-livekit-preview 2026.10.18-28';
   const CALL_ENTITY = 'binary_sensor.stato_chiamata_videocitofono';
   const STREAM = '/go2rtc/api/stream.mp4?src=pi5cam_h264';
   const ATTESA_VIDEO_MS = 25000;
@@ -70,12 +70,8 @@
     return location.origin;
   }
 
-  /* Caddy lascia passare lo stream solo con una firma di Home Assistant: un
-   * <video> non puo' mandare il token, la firma nell'URL si'. */
-  async function streamUrl(hass) {
-    const firma = await hass.callWS({ type: 'auth/sign_path', path: '/api/', expires: 60 });
-    const sig = new URL(firma.path, location.origin).searchParams.get('authSig');
-    return edgeOrigin() + STREAM + '&authSig=' + encodeURIComponent(sig) + '&t=' + Date.now();
+  function streamUrl() {
+    return edgeOrigin() + STREAM + '&t=' + Date.now();
   }
 
   class VcLivekitPreview extends HTMLElement {
@@ -226,20 +222,15 @@
       try { v.remove(); } catch (_) {}
     }
 
-    async _agganciaStream() {
+    _agganciaStream() {
       const v = this._montaVideo();
       if (!v || !SESS.voglio) return;
       try {
-        const ha = document.querySelector('home-assistant');
-        const url = await streamUrl(this._hass || (ha && ha.hass));
-        // Mentre si aspettava la firma l'anteprima puo' essere stata chiusa.
-        if (!SESS.voglio || SESS.video !== v) return;
         v.muted = !SESS.audio;
-        v.src = url;
+        v.src = streamUrl();
         v.play().catch(function () {});
       } catch (e) {
         console.warn('[vc-livekit-preview] stream:', e);
-        this._retryStream();
       }
     }
 

@@ -10,7 +10,7 @@ Payload JSON:
         "disk_pct": 41.2,
         "temp_c": 52.1,
         "load1": 0.8,
-        "version": "1.5.10",
+        "version": "1.5.10"
         "screen": "home",
         "last_face_match_ts": 1746543010,
         "last_open_ts": 1746542880,
@@ -188,17 +188,6 @@ def _network_info() -> Dict[str, Any]:
     return out
 
 
-class _ContaErrori(logging.Handler):
-    """Conta gli ERROR del log: e' il valore `errors_last_hour` della dashboard."""
-
-    def __init__(self, segna: Callable[[], None]) -> None:
-        super().__init__(level=logging.ERROR)
-        self._segna = segna
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self._segna()
-
-
 class HealthReporter:
     """Pubblica periodicamente lo stato del sistema su MQTT."""
 
@@ -246,7 +235,6 @@ class HealthReporter:
     def start(self) -> None:
         if self._th and self._th.is_alive():
             return
-        logging.getLogger().addHandler(_ContaErrori(self.mark_error))
         self._th = threading.Thread(target=self._loop, name="health", daemon=True)
         self._th.start()
 
@@ -260,14 +248,13 @@ class HealthReporter:
         self._error_buf = [t for t in self._error_buf if t >= cutoff]
         self.errors_last_hour = len(self._error_buf)
         subs = self._get_subsystems() or {}
-        temp = _read_cpu_temp()
         payload = {
             "ts": int(now),
             "uptime_sec": int(now - _BOOT_TS),
             "cpu_pct": round(_cpu_pct(self._cpu_prev), 1),
             "mem_pct": round(_mem_pct(), 1),
             "disk_pct": round(_disk_pct("/"), 1),
-            "temp_c": round(temp, 1) if temp is not None else None,
+            "temp_c": (round(_read_cpu_temp(), 1) if _read_cpu_temp() is not None else None),
             "load1": round(_load1(), 2),
             "version": self.version,
             "screen": self._get_screen(),

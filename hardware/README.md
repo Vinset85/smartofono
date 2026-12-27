@@ -38,6 +38,7 @@ cad/05-disposizione.dxf      mappa dei componenti: pianta e sezione
 cad/06-gruppo-display.dxf    come si monta il gruppo del display
 cad/07-staffa-e-pezzi-piani.dxf  squadretta della scheda di ingresso, ritagli
 render/                      fotografie della posa finita, e i filmati
+render/scala/                la stessa serie
 render/componi.py            tavole in scala dalle quote, per controllo
 render/schermata-*.jpg       le interfacce reali, fotografate dal display
 render/monta-video.sh        rimonta i filmati dai fotogrammi
@@ -855,7 +856,8 @@ Il pannello tiene le quote: vetro 100×240 mm a filo dell'intonaco, fessura
 d'ombra di 3 mm, finestra del display 69×122, obiettivo a filo da 10 mm,
 microfono da 3 mm a sinistra della lente, icona NFC al centro (tre archi,
 senza cerchio), griglia di tre strisce. I filmati si rimontano con
-`render/monta-video.sh`. Le due foto `schermata-*.jpg` restano gli
+`render/monta-video.sh`. La copia
+identica sta in `render/scala/`. Le due foto `schermata-*.jpg` restano gli
 originali del display. Il fronte 3D (`anteprime/3d-fronte.png`) è il modello
 parametrico, per le quote; le foto sotto sono il risultato a muro.
 

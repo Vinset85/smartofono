@@ -7,7 +7,7 @@ try:
     from PIL import Image, ImageDraw
 except ImportError:
     print("Pillow non installato. Installa con: pip install Pillow")
-    raise SystemExit(1) from None
+    raise SystemExit(1)
 
 ASSETS = Path(__file__).resolve().parents[1] / "app" / "assets"
 ASSETS.mkdir(parents=True, exist_ok=True)

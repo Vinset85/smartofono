@@ -19352,6 +19352,10 @@
                       "name": "Antimanomissione"
                     },
                     {
+                      "entity": "binary_sensor.porta_videocitofono",
+                      "name": "Porta"
+                    },
+                    {
                       "type": "attribute",
                       "entity": "sensor.videocitofono_health",
                       "attribute": "usb_overcurrent_status",

@@ -36,7 +36,7 @@ LIVEKIT_DIR_LOCAL="${LIVEKIT_DIR_LOCAL:-$LIVEKIT_DIR}"
 if [ ! -f "$LIVEKIT_DIR_LOCAL/livekit.yaml" ] && [ -f "/addons/livekit/livekit.yaml" ]; then
     LIVEKIT_DIR_LOCAL="/addons/livekit"
 fi
-LIVEKIT_IMAGE="livekit/livekit-server:v1.14.1"
+LIVEKIT_IMAGE="livekit/livekit-server:v1.13.10"
 ISSUER_IMAGE="videocitofono-token-issuer:1"
 CADDY_IMAGE="caddy:2.11-alpine"
 REDIS_IMAGE="redis:7-alpine"

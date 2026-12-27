@@ -23,8 +23,8 @@ const VC_REG_BUILD = 'vc-registro-card 2026.08.17-1';
 const VC_REG_SENSOR = 'sensor.registro_videocitofono';
 
 const VC_REG_NOMI = {
-  mario_rossi: 'Mario R.',
-  giulia_bianchi: 'Giulia B.',
+  mario_rossi: 'Vincenzo Q.',
+  giulia_bianchi: 'Stefania R.',
   famiglia_rossi: 'Fam. Rossi',
   famiglia_bianchi: 'Fam. Bianchi',
 };

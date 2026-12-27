@@ -1453,17 +1453,17 @@ def verifica() -> list[str]:
            for sx in (-1, 1)]
     pi_off_x = (PI_H - 2 * PI_MARGINE_FORI) / 2
     filettature = [
-        ("foro del Raspberry", sx * pi_off_x,
+        (f"foro del Raspberry", sx * pi_off_x,
          PI_Y0 + PI_MARGINE_FORI + sy * PI_FORI_X, PI_FORO_D)
         for sx in (-1, 1) for sy in (0, 1)
     ] + [
-        ("foro della camera", fx, fy, CAMERA_FORO_D)
+        (f"foro della camera", fx, fy, CAMERA_FORO_D)
         for fx, fy in posizioni_fori_camera()
     ] + [
-        ("foro dell'altoparlante", fx, fy, SPEAKER_FORO_D)
+        (f"foro dell'altoparlante", fx, fy, SPEAKER_FORO_D)
         for fx, fy in posizioni_fori_speaker()
     ] + [
-        ("foro del lettore NFC", fx, fy, NFC_FORO_D)
+        (f"foro del lettore NFC", fx, fy, NFC_FORO_D)
         for fx, fy in posizioni_fori_nfc()
     ]
     for nome, fx, fy, d in filettature:
@@ -1550,7 +1550,9 @@ def verifica() -> list[str]:
             " del pannello")
 
     # Profondita'. Display e cornice di incollaggio stanno sullo stesso piano,
-    # quindi vanno in parallelo e non in serie: vedi canale_aria().
+    # quindi vanno in parallelo e non in serie.
+    usata = (VETRO_S + max(BIADESIVO_S, BIADESIVO_DISPLAY_S + DISPLAY_MODULO_S)
+             + TELAIO_S + PI_DISTANZIALI + PI_STACK_H)
     if canale_aria() < 5:
         problemi.append(
             f"i componenti arrivano a {max(c[6] for c in componenti()):.1f} mm"

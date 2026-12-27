@@ -30,15 +30,12 @@ class SoundFx:
     }
 
     def __init__(self, sounds_dir: Optional[str] = None,
-                 volume: float = 0.85, enabled: bool = True,
-                 in_call=None) -> None:
+                 volume: float = 0.85, enabled: bool = True) -> None:
         if sounds_dir is None:
             sounds_dir = str(Path(__file__).resolve().parents[1] / "assets" / "sounds")
         self.dir = sounds_dir
         self.volume = max(0.0, min(1.0, float(volume)))
         self.enabled = bool(enabled)
-        self._in_call = in_call if callable(in_call) else (lambda: False)
-        self._sink: Optional[str] = None
         self._paths: Dict[str, str] = {}
         self._lengths: Dict[str, float] = {}
         self._player = shutil.which("paplay") or shutil.which("aplay")
@@ -73,16 +70,6 @@ class SoundFx:
     def _paplay_volume(self) -> int:
         return max(0, min(65536, int(self.volume * 65536)))
 
-    def _resolve_sink(self) -> str:
-        if self._sink is not None:
-            return self._sink
-        try:
-            from modules.tts import _sink_altoparlante
-            self._sink = _sink_altoparlante()
-        except Exception:
-            self._sink = ""
-        return self._sink
-
     def _spawn(self, path: str) -> None:
         if not self._player:
             return
@@ -90,15 +77,7 @@ class SoundFx:
         cmd: list[str]
         if name == "paplay":
             # paplay (PulseAudio) non supporta -q; con -q fallisce in silenzio.
-            cmd = [self._player, f"--volume={self._paplay_volume()}"]
-            try:
-                in_call = bool(self._in_call())
-            except Exception:
-                in_call = False
-            sink = self._resolve_sink()
-            if sink and not in_call:
-                cmd.append(f"--device={sink}")
-            cmd.append(path)
+            cmd = [self._player, f"--volume={self._paplay_volume()}", path]
         else:
             cmd = [self._player, "-q", path]
         subprocess.Popen(

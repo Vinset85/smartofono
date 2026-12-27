@@ -54,7 +54,7 @@ LOG = logging.getLogger(__name__)
 
 
 # Endpoint del token issuer Python (vedi installer-ha/livekit/token_issuer/).
-# Esposto sul mini-PC HA come contenitore Docker, network host.
+# Esposto sul mini-PC HA come container docker-compose, network host.
 #
 # Il RPi parla in LAN diretta al miniPC HA: niente passaggio da Caddy/TLS
 # (latenza inutile, e cert /ssl/ ha CN=casa-esempio.duckdns.org che non
@@ -168,12 +168,13 @@ class LiveKitSubscribeClient:
         self._mic_proc: Any = None       # subprocess.Popen di arecord
         self._mic_task: Any = None       # asyncio.Task del feed audio
         self._cam_obj: Any = None        # legacy: Picamera2 dedicato (non piu' usato)
+        self._cam_sess: Any = None       # PicamSession singleton condiviso
         self._cam_task: Any = None       # asyncio.Task del feed video
         self._audio_source: Any = None   # rtc.AudioSource
         self._video_source: Any = None   # rtc.VideoSource
         # Guadagno uplink: 4x a riposo (MEMS VoiceHat debole). Mentre HA
         # parla scende per non rimandare l'eco residua dell'AEC.
-        self._mic_gain = 4.5
+        self._mic_gain = 4.0
         self._stats_lock = threading.Lock()
         self._call_stats: dict[str, Any] = {
             "connection_quality": "unknown",
@@ -181,17 +182,6 @@ class LiveKitSubscribeClient:
             "packet_loss": None,
         }
         self._stats_task: Any = None
-        # Chi parla con il visitatore: il primo che pubblica. Se rispondono in
-        # due nello stesso istante, l'altro non si sovrappone.
-        self._in_linea: list[str] = []
-
-    @property
-    def rispondente(self) -> str:
-        """Identita' di chi ha risposto, vuota se non c'e' nessuno."""
-        try:
-            return self._in_linea[0]
-        except IndexError:
-            return ""
 
     @property
     def active(self) -> bool:
@@ -262,18 +252,9 @@ class LiveKitSubscribeClient:
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(self._main())
-        except asyncio.CancelledError:
-            pass  # stop() durante l'attesa fra due tentativi: normale
         except Exception as e:
             LOG.error("livekit aio loop terminated: %s", e, exc_info=True)
         finally:
-            try:
-                # Lascia finire _cleanup, avviato da stop() su questo loop.
-                resto = asyncio.all_tasks(loop)
-                if resto:
-                    loop.run_until_complete(asyncio.wait(resto, timeout=2.0))
-            except Exception as e:
-                LOG.debug("livekit chiusura: %s", e)
             try:
                 loop.close()
             except Exception:
@@ -359,11 +340,8 @@ class LiveKitSubscribeClient:
         def _on_track_subscribed(track: Any, publication: Any, participant: Any):
             LOG.info("livekit track subscribed kind=%s sid=%s from=%s",
                      track.kind, track.sid, participant.identity)
-            chi = participant.identity
             if track.kind == rtc.TrackKind.KIND_AUDIO:
-                if chi not in self._in_linea:
-                    self._in_linea.append(chi)
-                asyncio.create_task(self._consume_audio(rtc, track, chi))
+                asyncio.create_task(self._consume_audio(rtc, track))
             elif track.kind == rtc.TrackKind.KIND_VIDEO:
                 # Il consumer video parte sempre: legge i frame anche
                 # se _on_video e' None (drop dei frame, niente blit).
@@ -371,24 +349,7 @@ class LiveKitSubscribeClient:
                 # via set_on_video_frame, il flusso e' gia' decoded
                 # e il primo frame rendered avviene in <100ms invece
                 # che attendere keyframe successivi.
-                asyncio.create_task(self._consume_video(rtc, track, chi))
-
-        def _via(chi: str) -> None:
-            if chi in self._in_linea:
-                era_lui = self.rispondente == chi
-                self._in_linea.remove(chi)
-                LOG.info("livekit: %s non e' piu' in linea", chi)
-                if era_lui and self._ab is not None:
-                    self._ab.stop_webrtc()
-
-        @room.on("track_unsubscribed")
-        def _on_track_unsubscribed(track: Any, publication: Any, participant: Any):
-            if track.kind == rtc.TrackKind.KIND_AUDIO:
-                _via(participant.identity)
-
-        @room.on("participant_disconnected")
-        def _on_participant_via(p: Any):
-            _via(p.identity)
+                asyncio.create_task(self._consume_video(rtc, track))
 
         try:
             await room.connect(
@@ -422,7 +383,6 @@ class LiveKitSubscribeClient:
                 pass
             if self._room is room:
                 self._room = None
-            self._in_linea.clear()
 
     # ---------- publishers (opt-in) ----------
 
@@ -466,22 +426,48 @@ class LiveKitSubscribeClient:
             video_track = rtc.LocalVideoTrack.create_video_track(
                 "rpi-cam", self._video_source
             )
-            # Tre qualita' insieme (1080p, 360p, 180p): il server manda a ognuno
-            # quella che regge. Con una sola, un telefono su rete debole
-            # vedeva il video fermarsi. Costa circa l'8% di un core in piu'.
-            # Niente dynacast: riaccendere una qualita' spenta blocca
-            # l'immagine per un attimo.
-            # H264: Chrome lo decodifica in hardware e sul Pi l'encoder e' piu'
-            # leggero di VP8.
-            pub_opts = rtc.TrackPublishOptions(
-                source=rtc.TrackSource.SOURCE_CAMERA,
-                video_encoding=rtc.VideoEncoding(
-                    max_framerate=self._pub_fps,
-                    max_bitrate=self._pub_bitrate,
-                ),
-                simulcast=True,
-                video_codec=rtc.VideoCodec.H264,
-            )
+            # simulcast=False: il publisher Python emette un solo layer.
+            # Con simulcast il SDK Python crea piu' SSRC (q+h) ma non li
+            # alimenta in modo simmetrico: il browser HA puo' ricevere
+            # qualche keyframe iniziale e poi bloccarsi quando RTCP
+            # richiede un layer mai effettivamente codificato. Forzando un
+            # solo stream il decoder Chrome resta sano per tutta la chiamata.
+            #
+            # video_codec=H264: simmetrico al fix lato browser. Chrome
+            # decodifica H264 in HW, e il publisher Python (libwebrtc
+            # nativo) usa OpenH264 / libavcodec con NEON sul Pi5: encode
+            # piu' leggero di VP8 a parita' di qualita'.
+            try:
+                pub_opts = rtc.TrackPublishOptions(
+                    source=rtc.TrackSource.SOURCE_CAMERA,
+                    video_encoding=rtc.VideoEncoding(
+                        max_framerate=self._pub_fps,
+                        max_bitrate=self._pub_bitrate,
+                    ),
+                    simulcast=False,
+                    video_codec=rtc.VideoCodec.H264,
+                )
+            except (TypeError, AttributeError):
+                # Fallback per SDK piu' vecchi senza video_codec o senza
+                # enum VideoCodec (es. livekit-rtc <1.0): negoziazione
+                # lasciata al server (probabile VP8 default).
+                try:
+                    pub_opts = rtc.TrackPublishOptions(
+                        source=rtc.TrackSource.SOURCE_CAMERA,
+                        video_encoding=rtc.VideoEncoding(
+                            max_framerate=self._pub_fps,
+                            max_bitrate=self._pub_bitrate,
+                        ),
+                        simulcast=False,
+                    )
+                except TypeError:
+                    pub_opts = rtc.TrackPublishOptions(
+                        source=rtc.TrackSource.SOURCE_CAMERA,
+                        video_encoding=rtc.VideoEncoding(
+                            max_framerate=self._pub_fps,
+                            max_bitrate=self._pub_bitrate,
+                        ),
+                    )
             # Publish prima, poi capture: e' l'ordine del path chiamata
             # (che funziona). Catturare prima del publish fa encode di
             # frame che non partono, poi dopo il publish restano solo
@@ -544,29 +530,13 @@ class LiveKitSubscribeClient:
         stereo: sul VoiceHat il MEMS e' sul canale destro.
         Ogni 20ms = 960 samples @ 48kHz.
         """
-        import shutil
         import subprocess
         chunk_samples = 48000 // 50  # 960
         chunk_bytes_mono = chunk_samples * 2
         chunk_bytes_stereo = chunk_samples * 4
-        # Preferisce parec diretto su PipeWire (latenza 20ms senza ponte ALSA).
-        # Fallback su arecord se parec manca o il device non e' "pulse:...".
-        use_parec = (
-            self._mic_device.startswith("pulse:")
-            and bool(shutil.which("parec"))
-        )
-
+        # period 480 frame (10ms) e buffer 1920 frame (40ms) = latenza
+        # intrinseca arecord 40ms invece dei 200-500ms di default ALSA.
         def _cmd(channels: int) -> list[str]:
-            if use_parec:
-                dev = self._mic_device.split(":", 1)[1]
-                return [
-                    "parec",
-                    f"--device={dev}",
-                    "--rate=48000",
-                    f"--channels={channels}",
-                    "--format=s16le",
-                    "--latency-msec=20",
-                ]
             return [
                 "arecord", "-q",
                 "-D", self._mic_device,
@@ -580,7 +550,6 @@ class LiveKitSubscribeClient:
 
         channels = 1
         chunk_bytes = chunk_bytes_mono
-        tool_name = "parec" if use_parec else "arecord"
         try:
             self._mic_proc = subprocess.Popen(
                 _cmd(1),
@@ -589,15 +558,15 @@ class LiveKitSubscribeClient:
                 bufsize=0,
             )
         except FileNotFoundError:
-            LOG.warning("%s non installato, mic publish off", tool_name)
+            LOG.warning("arecord non installato, mic publish off")
             return
         except Exception as e:
-            LOG.warning("%s spawn err: %s", tool_name, e)
+            LOG.warning("arecord spawn err: %s", e)
             return
-        # Se ec_source e' ancora stereo, mono muore subito.
+        # Se ec_source e' ancora stereo, arecord -c 1 muore subito.
         await asyncio.sleep(0.15)
         if self._mic_proc.poll() is not None:
-            LOG.info("%s mono fallito, fallback stereo (canale R)", tool_name)
+            LOG.info("arecord mono fallito, fallback stereo (canale R)")
             try:
                 self._mic_proc = subprocess.Popen(
                     _cmd(2),
@@ -608,11 +577,11 @@ class LiveKitSubscribeClient:
                 channels = 2
                 chunk_bytes = chunk_bytes_stereo
             except Exception as e:
-                LOG.warning("%s stereo spawn err: %s", tool_name, e)
+                LOG.warning("arecord stereo spawn err: %s", e)
                 return
         LOG.info(
-            "mic capture loop avviato (%s device=%s 48k %s)",
-            tool_name, self._mic_device, "mono" if channels == 1 else "stereo-R",
+            "mic capture loop avviato (device=%s 48k %s)",
+            self._mic_device, "mono" if channels == 1 else "stereo-R",
         )
         loop = asyncio.get_event_loop()
         n_read = 0
@@ -621,20 +590,15 @@ class LiveKitSubscribeClient:
         mono = np.zeros(chunk_samples, dtype=np.int16)
         # Soglia RMS del PCM HA: sotto = silenzio/rumore, sopra = sta parlando.
         far_end_rms_th = 500.0
-        gain_idle = 4.5
+        gain_idle = 4.0
         gain_echo = 0.25
-        # Noise gate morbido sul mic raw: attenua il soffio nei silenzi
-        # senza tagliare l'attacco delle parole (attacco rapido, rilascio dolce).
-        gate_rms_th = 120.0
-        gate_floor = 0.15
-        gate_gain = 1.0
         try:
             while not self._stop_event.is_set():
                 data = await loop.run_in_executor(
                     None, self._mic_proc.stdout.read, chunk_bytes
                 )
                 if not data:
-                    LOG.warning("mic %s stdout EOF: pipe chiusa (mic morto?)", tool_name)
+                    LOG.warning("mic arecord stdout EOF: pipe chiusa (mic morto?)")
                     break
                 n_read += 1
                 if len(data) < chunk_bytes:
@@ -649,15 +613,9 @@ class LiveKitSubscribeClient:
                     target = gain_echo if pb >= far_end_rms_th else gain_idle
                     alpha = 0.45 if target < self._mic_gain else 0.06
                     self._mic_gain += (target - self._mic_gain) * alpha
-                    raw_f = samples.astype(np.float32)
-                    raw_rms = float(np.sqrt(np.mean(raw_f * raw_f))) if raw_f.size else 0.0
-                    gate_target = 1.0 if raw_rms >= gate_rms_th else gate_floor
-                    gate_alpha = 0.65 if gate_target > gate_gain else 0.08
-                    gate_gain += (gate_target - gate_gain) * gate_alpha
-                    # Limiter morbido (tanh) al posto del taglio secco:
-                    # evita distorsione quando chi parla e' vicino al pannello.
-                    norm = (raw_f / 32768.0) * (self._mic_gain * gate_gain)
-                    mono = (np.tanh(norm) * 32767.0).astype(np.int16)
+                    mono = samples.astype(np.int32) * self._mic_gain
+                    np.clip(mono, -32768, 32767, out=mono)
+                    mono = mono.astype(np.int16)
                     frame = rtc.AudioFrame.create(48000, 1, chunk_samples)
                     np_view = np.frombuffer(frame.data, dtype=np.int16)
                     np_view[:] = mono
@@ -691,8 +649,7 @@ class LiveKitSubscribeClient:
     def _yuv420_to_rgb(arr: Any, width: int, height: int, max_width: int = 720) -> Any:
         import cv2
         yuv = arr.reshape((height * 3 // 2, width))
-        # Picamera2 "YUV420" e' I420; COLOR_YUV420p2RGB e' YV12 e scambia U/V.
-        rgb = cv2.cvtColor(yuv, cv2.COLOR_YUV2RGB_I420)
+        rgb = cv2.cvtColor(yuv, cv2.COLOR_YUV420p2RGB)
         if width > max_width:
             nh = int(height * max_width / width)
             rgb = cv2.resize(rgb, (max_width, nh), interpolation=cv2.INTER_AREA)
@@ -757,6 +714,7 @@ class LiveKitSubscribeClient:
             sess.hold("call")
         except Exception:
             pass
+        self._cam_sess = sess
         LOG.info("cam capture loop avviato via PicamSession (%dx%d@%dfps YUV420)",
                  self._pub_w, self._pub_h, self._pub_fps)
         period = 1.0 / max(self._pub_fps, 1)
@@ -765,7 +723,6 @@ class LiveKitSubscribeClient:
         n_err = 0
         last_log = time.monotonic()
         last_face_feed = 0.0
-        last_jpeg = 0.0
         face_feed_interval = 0.45
         try:
             while not self._stop_event.is_set():
@@ -799,15 +756,6 @@ class LiveKitSubscribeClient:
                     self._video_source.capture_frame(frame)
                     n_sent += 1
                     now_mono = time.monotonic()
-                    if now_mono - last_jpeg >= 0.066:
-                        last_jpeg = now_mono
-                        try:
-                            from modules import tv_frame
-                            await loop.run_in_executor(
-                                None, tv_frame.publish_array,
-                                arr, self._pub_w, self._pub_h)
-                        except Exception:
-                            pass
                     if (self._on_camera_frame is not None
                             and now_mono - last_face_feed >= face_feed_interval):
                         last_face_feed = now_mono
@@ -837,14 +785,10 @@ class LiveKitSubscribeClient:
         # solo ciclo open/close gestito centralmente. Chiudere qui creerebbe
         # di nuovo il conflitto di possesso con motion.
         try:
-            from modules import tv_frame
-            tv_frame.clear()
-        except Exception:
-            pass
-        try:
             sess.unhold("call")
         except Exception:
             pass
+        self._cam_sess = None
         LOG.info("cam capture loop terminato (PicamSession resta gestito da main)")
 
     def _fetch_token(self) -> tuple[str, str]:
@@ -915,7 +859,7 @@ class LiveKitSubscribeClient:
 
     # ---------- consumers ----------
 
-    async def _consume_audio(self, rtc, track, chi: str) -> None:
+    async def _consume_audio(self, rtc, track) -> None:
         """Consuma AudioFrame dalla track LiveKit, normalizza a s16/mono/48k
         e chiama feed_webrtc_pcm sul backchannel esistente.
 
@@ -933,8 +877,6 @@ class LiveKitSubscribeClient:
             async for evt in stream:
                 if self._stop_event.is_set():
                     break
-                if self.rispondente != chi:
-                    continue
                 frame = evt.frame
                 # frame.data e' memoryview di int16 little-endian, mono.
                 pcm_bytes = bytes(frame.data)
@@ -945,14 +887,13 @@ class LiveKitSubscribeClient:
         except Exception as e:
             LOG.info("livekit audio stream ended: %s", e)
         finally:
-            if self.rispondente in ("", chi):
-                try:
-                    ab.stop_webrtc()
-                except Exception:
-                    pass
+            try:
+                ab.stop_webrtc()
+            except Exception:
+                pass
             LOG.info("LiveKit audio consumer terminato")
 
-    async def _consume_video(self, rtc, track, chi: str) -> None:
+    async def _consume_video(self, rtc, track) -> None:
         """Consuma VideoFrame dalla track LiveKit, converte a RGB24 e
         chiama il callback `on_video_frame(rgb_bytes, w, h)`.
 
@@ -992,8 +933,6 @@ class LiveKitSubscribeClient:
                     continue
                 try:
                     cb = self._on_video
-                    if self.rispondente not in ("", chi):
-                        cb = None  # si vede solo chi si sente
                     if cb is None:
                         # Drop: nessun consumer attaccato (es. siamo in
                         # CallingScreen prima del rispondi). Lasciamo
