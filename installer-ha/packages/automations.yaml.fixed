@@ -911,7 +911,7 @@
     topic: videocitofono/evento
   conditions:
   - condition: template
-    value_template: "{{ value_json is mapping and value_json.tipo == 'porta_aperta_senza_sblocco' }}"
+    value_template: "{{ trigger.payload_json is mapping and trigger.payload_json.tipo == 'porta_aperta_senza_sblocco' }}"
   actions:
   - action: notify.videocitofono
     data:
