@@ -17,7 +17,6 @@ API:
     GuestPinManager.try_match(plain_pin) -> dict | None
     GuestPinManager.list() -> [dict, ...]
     GuestPinManager.revoke(id_) -> bool
-    GuestPinManager.purge_expired() -> int
 
 I PIN ospite sono distinti dai PIN normali: hanno l'attributo
 `apre` configurabile e `metodo_label` = "guest" nei log MQTT.
@@ -27,13 +26,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import secrets
 import string
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from .atomico import leggi_json, scrivi_testo
 
 LOG = logging.getLogger(__name__)
 
@@ -72,23 +71,16 @@ class GuestPinManager:
                  length: int = 6) -> None:
         self.path = path
         self.length = max(4, min(8, int(length)))
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         self._lock = threading.RLock()
         self._records: Dict[str, Dict[str, Any]] = self._load()
 
     def _load(self) -> Dict[str, Dict[str, Any]]:
-        try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                return json.load(f) or {}
-        except Exception:
-            return {}
+        return leggi_json(self.path, dict) or {}
 
     def _save(self) -> None:
         try:
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self._records, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, self.path)
+            scrivi_testo(self.path, json.dumps(
+                self._records, ensure_ascii=False, indent=2))
         except Exception as e:
             LOG.warning("guest_pin save err: %s", e)
 
@@ -98,8 +90,13 @@ class GuestPinManager:
                valid_hours: float = 24.0,
                max_uses: int = 1,
                scope: str = "porta",
-               pin_length: Optional[int] = None) -> Tuple[str, str]:
+               pin_length: Optional[int] = None,
+               rifiuta: Optional[Callable[[str], str]] = None) -> Tuple[str, str]:
         pin = _gen_pin(int(pin_length or self.length))
+        for _ in range(20):
+            if rifiuta is None or not rifiuta(pin):
+                break
+            pin = _gen_pin(int(pin_length or self.length))
         rec_id = _gen_id()
         rec = {
             "code_hash": _hash_pin(pin),
@@ -134,21 +131,6 @@ class GuestPinManager:
             self._save()
             return True
 
-    def purge_expired(self) -> int:
-        now = int(time.time())
-        n = 0
-        with self._lock:
-            for k in list(self._records.keys()):
-                r = self._records[k]
-                if (not r.get("active") or
-                        r.get("expires_ts", 0) < now or
-                        r.get("uses", 0) >= r.get("max_uses", 1)):
-                    n += 1
-                    # Mantengo storicamente ma flag inattivo
-                    r["active"] = False
-            self._save()
-        return n
-
     def list(self, include_inactive: bool = True) -> List[Dict[str, Any]]:
         with self._lock:
             out: List[Dict[str, Any]] = []
@@ -166,6 +148,20 @@ class GuestPinManager:
                     "active": bool(r.get("active", True)),
                 })
             return out
+
+    def consuma(self, rec_id: str) -> bool:
+        """Conta un uso. False se nel frattempo il PIN non vale piu'."""
+        with self._lock:
+            r = self._records.get(rec_id)
+            if (not r or not r.get("active", True)
+                    or r.get("expires_ts", 0) < time.time()
+                    or r.get("uses", 0) >= r.get("max_uses", 1)):
+                return False
+            r["uses"] = r.get("uses", 0) + 1
+            if r["uses"] >= r.get("max_uses", 1):
+                r["active"] = False
+            self._save()
+            return True
 
     def try_match(self, pin: str,
                   consume: bool = True) -> Optional[Dict[str, Any]]:
@@ -185,10 +181,7 @@ class GuestPinManager:
                     continue
                 if _verify_pin(pin, r.get("code_hash", "")):
                     if consume:
-                        r["uses"] = r.get("uses", 0) + 1
-                        if r["uses"] >= r.get("max_uses", 1):
-                            r["active"] = False
-                        self._save()
+                        self.consuma(rid)
                     return {
                         "id": rid,
                         "label": r.get("label", ""),

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Any, Dict
 
@@ -31,13 +30,25 @@ def load_config(path: str | None = None) -> Dict[str, Any]:
         candidates.append(Path(path))
     candidates.append(ROOT / "config" / "config.yaml")
     candidates.append(ROOT / "config" / "config.example.yaml")
+    candidates.insert(-1, ROOT / "config" / "config.yaml.bak")
     base = None
     for p in candidates:
-        if p.exists():
-            LOG.info("Carico config: %s", p)
+        if not p.exists():
+            continue
+        # Un file troncato da una mancanza di corrente non deve impedire
+        # l'avvio: si passa alla copia precedente, poi all'esempio.
+        try:
             with open(p, encoding="utf-8") as f:
-                base = yaml.safe_load(f) or {}
-            break
+                letto = yaml.safe_load(f)
+        except Exception as e:
+            LOG.error("Config illeggibile (%s): %s", p, e)
+            continue
+        if not isinstance(letto, dict) or not letto:
+            LOG.error("Config vuota o non valida: %s", p)
+            continue
+        LOG.info("Carico config: %s", p)
+        base = letto
+        break
     if base is None:
         raise FileNotFoundError("Nessun config trovato in: %s" % candidates)
     override_path = ROOT / "config" / "config.override.yaml"

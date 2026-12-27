@@ -1,7 +1,9 @@
 [Unit]
 Description=Videocitofono - Postazione Esterna (Kivy)
-After=network-online.target mosquitto.service graphical.target display-manager.service
-Wants=network-online.target display-manager.service
+# network.target e non network-online: senza rete il pannello deve partire
+# subito, PIN badge e volto non ne hanno bisogno.
+After=network.target mosquitto.service graphical.target display-manager.service
+Wants=display-manager.service
 
 [Service]
 Type=notify
@@ -46,7 +48,8 @@ Environment=VC_LK_PUBLISH=1
 # Kivy non deve partire prima di labwc: altrimenti DRM/GBM fail e LightDM
 # mostra il login (labwc-pi exit 1).
 ExecStartPre=/opt/videocitofono/scripts/wait-kiosk-display.sh
-ExecStartPre=/opt/videocitofono/venv/bin/python3 /opt/videocitofono/scripts/restore_config_defaults.py
+# "-": se la configurazione e' rovinata l'app parte lo stesso con la copia .bak.
+ExecStartPre=-/opt/videocitofono/venv/bin/python3 /opt/videocitofono/scripts/restore_config_defaults.py
 # Il reset USB a ogni avvio lascia il PN532 acceso ma muto (HSU).
 # Il thread NFC prova nfcpy e, se serve, fa al massimo 2 recover.
 ExecStart=/opt/videocitofono/venv/bin/python3 /opt/videocitofono/app/main.py

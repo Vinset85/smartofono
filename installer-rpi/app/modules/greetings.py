@@ -9,7 +9,7 @@ che lo stesso utente non senta sempre la stessa frase.
 
 Uso:
     from modules.greetings import build_greeting
-    saluto = build_greeting("Stefania", "F")
+    saluto = build_greeting("Giulia", "F")
 """
 from __future__ import annotations
 
@@ -46,72 +46,98 @@ def _norm_gender(g: Optional[str]) -> str:
 # Ogni frase conferma esplicitamente l'apertura, perche' l'utente vuole
 # sentirlo dire. Nessuna usa "la porta è aperta": la voce neurale schiaccia
 # quella "è" fra due vocali e all'ascolto si sente "la porta aperta". Le
-# formule scelte ("porta aperta", "ti apro la porta") non hanno il problema.
+# formule scelte ("porta aperta", "ti apro la porta", "ti apro subito")
+# suonano naturali e chiare; punti e punti esclamativi danno ritmo e respiro.
 _TEMPLATES = {
     ("mattina", "F"): [
-        "Buongiorno {nome}, porta aperta",
-        "Buongiorno {nome}, entra pure, ti apro la porta",
-        "Buongiorno {nome}, bentornata a casa, porta aperta",
-        "Ciao {nome}, buongiorno, ti apro la porta",
+        "Buongiorno {nome}! Porta aperta.",
+        "Buongiorno {nome}, entra pure. Ti apro la porta.",
+        "Buongiorno {nome}, bentornata a casa. Porta aperta.",
+        "Ciao {nome}, buongiorno! Ti apro subito.",
     ],
     ("mattina", "M"): [
-        "Buongiorno {nome}, porta aperta",
-        "Buongiorno {nome}, entra pure, ti apro la porta",
-        "Buongiorno {nome}, bentornato a casa, porta aperta",
-        "Ciao {nome}, buongiorno, ti apro la porta",
+        "Buongiorno {nome}! Porta aperta.",
+        "Buongiorno {nome}, entra pure. Ti apro la porta.",
+        "Buongiorno {nome}, bentornato a casa. Porta aperta.",
+        "Ciao {nome}, buongiorno! Ti apro subito.",
     ],
     ("mattina", ""): [
-        "Buongiorno {nome}, porta aperta",
-        "Buongiorno {nome}, entra pure, ti apro la porta",
-        "Ciao {nome}, buongiorno, ti apro la porta",
+        "Buongiorno {nome}! Porta aperta.",
+        "Buongiorno {nome}, entra pure. Ti apro la porta.",
+        "Ciao {nome}, buongiorno! Ti apro subito.",
     ],
     ("pomeriggio", "F"): [
-        "Buon pomeriggio {nome}, porta aperta",
-        "Buon pomeriggio {nome}, entra pure, ti apro la porta",
-        "Ciao {nome}, bentornata, porta aperta",
-        "Buon pomeriggio {nome}, bentornata a casa, porta aperta",
+        "Buon pomeriggio {nome}! Porta aperta.",
+        "Buon pomeriggio {nome}, entra pure. Ti apro la porta.",
+        "Ciao {nome}, bentornata! Porta aperta.",
+        "Buon pomeriggio {nome}, bentornata a casa. Ti apro subito.",
     ],
     ("pomeriggio", "M"): [
-        "Buon pomeriggio {nome}, porta aperta",
-        "Buon pomeriggio {nome}, entra pure, ti apro la porta",
-        "Ciao {nome}, bentornato, porta aperta",
-        "Buon pomeriggio {nome}, bentornato a casa, porta aperta",
+        "Buon pomeriggio {nome}! Porta aperta.",
+        "Buon pomeriggio {nome}, entra pure. Ti apro la porta.",
+        "Ciao {nome}, bentornato! Porta aperta.",
+        "Buon pomeriggio {nome}, bentornato a casa. Ti apro subito.",
     ],
     ("pomeriggio", ""): [
-        "Buon pomeriggio {nome}, porta aperta",
-        "Ciao {nome}, entra pure, ti apro la porta",
+        "Buon pomeriggio {nome}! Porta aperta.",
+        "Ciao {nome}, entra pure. Ti apro la porta.",
     ],
     ("sera", "F"): [
-        "Buonasera {nome}, porta aperta",
-        "Buonasera {nome}, bentornata a casa, porta aperta",
-        "Buonasera {nome}, entra pure, ti apro la porta",
-        "Ciao {nome}, buonasera, ti apro la porta",
+        "Buonasera {nome}! Porta aperta.",
+        "Buonasera {nome}, bentornata a casa. Porta aperta.",
+        "Buonasera {nome}, entra pure. Ti apro la porta.",
+        "Ciao {nome}, buonasera! Ti apro subito.",
     ],
     ("sera", "M"): [
-        "Buonasera {nome}, porta aperta",
-        "Buonasera {nome}, bentornato a casa, porta aperta",
-        "Buonasera {nome}, entra pure, ti apro la porta",
-        "Ciao {nome}, buonasera, ti apro la porta",
+        "Buonasera {nome}! Porta aperta.",
+        "Buonasera {nome}, bentornato a casa. Porta aperta.",
+        "Buonasera {nome}, entra pure. Ti apro la porta.",
+        "Ciao {nome}, buonasera! Ti apro subito.",
     ],
     ("sera", ""): [
-        "Buonasera {nome}, porta aperta",
-        "Buonasera {nome}, entra pure, ti apro la porta",
+        "Buonasera {nome}! Porta aperta.",
+        "Buonasera {nome}, entra pure. Ti apro la porta.",
     ],
     ("notte", "F"): [
-        "Buonanotte {nome}, porta aperta",
-        "Ciao {nome}, bentornata, ti apro la porta",
-        "Eccoti {nome}, porta aperta",
+        "Buonanotte {nome}, porta aperta.",
+        "Ciao {nome}, bentornata. Ti apro la porta.",
+        "Eccoti {nome}, porta aperta.",
     ],
     ("notte", "M"): [
-        "Buonanotte {nome}, porta aperta",
-        "Ciao {nome}, bentornato, ti apro la porta",
-        "Eccoti {nome}, porta aperta",
+        "Buonanotte {nome}, porta aperta.",
+        "Ciao {nome}, bentornato. Ti apro la porta.",
+        "Eccoti {nome}, porta aperta.",
     ],
     ("notte", ""): [
-        "Buonanotte {nome}, porta aperta",
-        "Ciao {nome}, ti apro la porta",
+        "Buonanotte {nome}, porta aperta.",
+        "Ciao {nome}, ti apro la porta.",
     ],
 }
+
+# Ultima frase scelta per ogni utente, per evitare di ripetere la stessa
+# due volte di fila.
+_ULTIMA: dict[str, str] = {}
+
+
+def _formatta(tpl: str, nome: str) -> str:
+    msg = tpl.format(nome=nome).strip()
+    msg = " ".join(msg.split())  # collassa doppi spazi se nome=""
+    msg = msg.replace(" ,", ",").replace(" !", "!").replace(" .", ".")
+    return msg
+
+
+def all_greetings(nome: str, genere: str = "") -> List[str]:
+    """Tutte le frasi possibili per questo utente (per pre-generare la cache)."""
+    nome = (nome or "").strip()
+    g = _norm_gender(genere)
+    viste: List[str] = []
+    for slot in ("mattina", "pomeriggio", "sera", "notte"):
+        templates = _TEMPLATES.get((slot, g)) or _TEMPLATES.get((slot, ""), [])
+        for tpl in templates:
+            msg = _formatta(tpl, nome)
+            if msg not in viste:
+                viste.append(msg)
+    return viste
 
 
 def build_greeting(nome: str, genere: str = "",
@@ -129,10 +155,11 @@ def build_greeting(nome: str, genere: str = "",
 
     templates: List[str] = _TEMPLATES.get((slot, g)) or _TEMPLATES.get((slot, ""), [])
     if not templates:
-        templates = ["Ciao {nome}, porta aperta"]
+        templates = ["Ciao {nome}, porta aperta."]
 
-    tpl = random.choice(templates)
-    msg = tpl.format(nome=nome).strip()
-    msg = " ".join(msg.split())  # collassa doppi spazi se nome=""
-    msg = msg.replace(" ,", ",")
-    return msg
+    chiave = nome.lower()
+    ultima = _ULTIMA.get(chiave)
+    scelte = [t for t in templates if t != ultima] or templates
+    tpl = random.choice(scelte)
+    _ULTIMA[chiave] = tpl
+    return _formatta(tpl, nome)

@@ -18,7 +18,6 @@ LOG = logging.getLogger(__name__)
 
 
 class HomeScreen(BgScreen):
-    titolo_app = StringProperty("Videocitofono")
     ora_corrente = StringProperty("--:--")
     offline_banner = StringProperty("")
 
@@ -69,7 +68,7 @@ class HomeScreen(BgScreen):
 
     def set_service_mode(self, mode: str) -> None:
         self.offline_banner = (
-            "Servizio limitato" if mode == "limited" else "")
+            "Chiamata non disponibile" if mode == "limited" else "")
 
     # Wrapper retro-compatibile (chiamato da main._apply_access_icons_live
     # e _sync_icone_library): rifa' anche il filtro enabled cosi' un cambio
@@ -115,7 +114,7 @@ class HomeScreen(BgScreen):
             bar.cols = 1
             return
         bar.cols = len(attivi)
-        for cfg_section, icon_key, default_icon_type, label, screen in attivi:
+        for _sezione, icon_key, default_icon_type, label, screen in attivi:
             icona, itype = resolve_access_icon(
                 self.app_ctx, icon_key, default_icon_type)
             if not icona and not itype:
@@ -180,9 +179,16 @@ class HomeScreen(BgScreen):
             return
         conn = getattr(self.app_ctx, "connectivity", None)
         if conn is not None and not conn.is_online():
-            conn.queue_call(campanello_id, nominativo)
-            self.offline_banner = "Servizio limitato"
-            LOG.warning("chiamata accodata (offline): %s", campanello_id)
+            # Non si accoda: al ritorno di HA la chiamata partirebbe da sola,
+            # con il visitatore gia' avvisato e magari gia' entrato.
+            LOG.warning("chiamata non disponibile (offline): %s", campanello_id)
+            self.offline_banner = "Chiamata non disponibile"
+            try:
+                self.app_ctx.record_event("call_unavailable", method="bell",
+                                          success=False)
+            except Exception:
+                pass
+            self.avvisa_chiamata("Chiamata non disponibile")
             return
         LOG.info("Chiamata campanello: %s (%s)", campanello_id, nominativo)
         self.app_ctx.activity_touch()
@@ -205,6 +211,29 @@ class HomeScreen(BgScreen):
         # (MQTT chiamata=risposto -> _handle_chiamata transitiona a
         # conversation). Vedi main.py:_handle_chiamata.
         self.manager.current = "calling"
+
+    def avvisa_chiamata(self, titolo: str) -> None:
+        """Nessuno puo' rispondere, o nessuno ha risposto: dirlo, e indicare
+        come entrare."""
+        self.app_ctx.activity_touch()
+        nomi = {"pin": "PIN", "face_recognition": "volto", "nfc": "badge"}
+        attivi = [nomi[sec] for sec, _, _, _, _, d in self._ACCESS_METHODS
+                  if self._is_method_enabled(sec, d)]
+        if len(attivi) > 1:
+            come = ", ".join(attivi[:-1]) + " o " + attivi[-1]
+        else:
+            come = "".join(attivi)
+        try:
+            self.app_ctx.sound.play("error")
+        except Exception:
+            pass
+        result = self.manager.get_screen("result")
+        result.mostra_risultato(
+            success=False,
+            titolo=titolo,
+            dettaglio=f"Puoi entrare con {come}" if come else "Riprova tra poco",
+        )
+        self.manager.current = "result"
 
     def go(self, screen_name: str) -> None:
         if not self.app_ctx.touch.try_action(f"nav:{screen_name}", sec=0.5):

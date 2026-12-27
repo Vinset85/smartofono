@@ -27,6 +27,7 @@ Library mapping (UID -> utente):
 """
 from __future__ import annotations
 
+import errno
 import glob
 import json
 import logging
@@ -36,23 +37,24 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from .atomico import leggi_json, scrivi_testo
+
 LOG = logging.getLogger(__name__)
 
 # Bug USB BCM: attesa ~1 s o ~3 s tra close e open ritarda il primo byte
 # fino a 1 s. nfcpy: a ~2 s la finestra e' buona. Non usare 3.0.
 USB_REOPEN_SETTLE_SEC = 2.2
-USB_RECOVER_SETTLE_SEC = 8.0
-# DWC3 del CH340 fa over-current e stacca anche il touch (1a86:e5e3).
-# Il recover automatico è solo UART (DTR/RTS). USB_RECOVER_MAX=0: mai hard.
-USB_RECOVER_COOLDOWN_SEC = 180.0
-USB_RECOVER_RETRY_SEC = 180.0
-USB_RECOVER_MAX = 0
-USB_RECOVER_MODES = ("hard",)
-# Dopo cold-power il PN532 e' gia' a posto: troppi reset USB fanno
-# cadere il touch. nfcpy va ritentato molte volte prima di un DWC3.
+# Ultima risorsa se il chip tace a ogni velocita': reset del solo CH340 (il
+# touch e' su un altro controller). Mai DWC3 o VBUS: staccano anche il touch.
+USB_RECOVER_MODE = "recover"
+USB_RECOVER_COOLDOWN_SEC = 600.0
 NFC_OPEN_FAILS_BEFORE_USB = 8
 NFC_GIVE_UP_BACKOFF_SEC = 12.0
-UART_MUTE_BACKOFF_SEC = 12.0
+# Velocita' del PN532 all'accensione. nfcpy di suo lo porta a 921600: se quel
+# passaggio va storto, o l'app si chiude di colpo, il chip resta la' e chi lo
+# richiama a 115200 lo crede morto finche' non gli si toglie corrente.
+PN532_BAUD = 115200
+PN532_BAUD_ALTI = (921600, 460800, 230400)
 
 # Path nfcpy da provare in ordine (PN532 UART/I2C, ACR122U).
 DEFAULT_DEVICE_CANDIDATES = (
@@ -64,6 +66,12 @@ DEFAULT_DEVICE_CANDIDATES = (
 )
 
 
+def uid_casuale(uid: str) -> bool:
+    """True per gli UID che cambiano a ogni lettura (ISO 14443-3: 4 byte che
+    iniziano con 08). Li usano i telefoni: non identificano nessuno."""
+    return len(uid or "") == 8 and uid.lower().startswith("08")
+
+
 def _uart_dev_from_nfcpy(path: str) -> Optional[str]:
     if not path.startswith("tty:"):
         return None
@@ -71,82 +79,85 @@ def _uart_dev_from_nfcpy(path: str) -> Optional[str]:
 
 
 def _pn532_hsu_frame(body: bytes) -> bytes:
-    ln = len(body) + 1
+    """Frame HSU; body comprende gia' il TFI (0xD4), che LEN deve contare."""
+    ln = len(body)
     return (bytes([0x00, 0x00, 0xFF, ln, (-ln) & 0xFF])
             + body + bytes([(-sum(body)) & 0xFF, 0x00]))
 
 
-def uart_pn532_responds(path: str) -> bool:
-    """True se il PN532 risponde al GetFirmwareVersion via UART."""
-    return uart_pn532_reset_and_wake(path, attempts=1, reset_lines=False)
+_PN532_ACK = bytes([0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00])
+_PN532_SVEGLIA = b"\x55" * 8 + b"\x00" * 8
 
 
-def uart_pn532_reset_and_wake(
-    path: str,
-    attempts: int = 3,
-    reset_lines: bool = False,
-) -> bool:
-    """Preamble 0x55 + GetFirmwareVersion. DTR/RTS solo se reset_lines.
+def _pn532_chiedi(ser, body: bytes) -> bool:
+    """Manda un comando e dice se il chip ha risposto proprio a quello."""
+    ser.reset_input_buffer()
+    ser.write(_PN532_SVEGLIA + _pn532_hsu_frame(body))
+    attesa = bytes([0xD5, body[1] + 1])
+    rx = b""
+    fine = time.monotonic() + 0.4
+    while time.monotonic() < fine:
+        rx += ser.read(max(1, ser.in_waiting))
+        if attesa in rx:
+            time.sleep(0.01)  # coda del frame
+            return True
+    return False
 
-    Su questo hardware il pulse DTR tiene il PN532 in reset (vedi
-    nfc-usb-reset.sh). Il default e' solo ping, senza toccare le linee.
+
+def allinea_pn532(path: str) -> int:
+    """Trova il PN532 a qualunque velocita' e lo riporta a 115200.
+
+    Ritorna la velocita' a cui rispondeva, 0 se tace a tutte.
     """
     dev = _uart_dev_from_nfcpy(path)
     if not dev or not os.path.exists(dev):
-        return False
+        return 0
     try:
         import serial  # type: ignore
-    except Exception as e:
-        LOG.debug("pyserial assente: %s", e)
-        return False
-    fw = _pn532_hsu_frame(bytes([0xD4, 0x02]))
-    sam = _pn532_hsu_frame(bytes([0xD4, 0x14, 0x01, 0x00, 0x00]))
-    polarities = (
-        (False, False, True, True),
-        (True, True, False, False),
-        (False, True, True, False),
-        (True, False, False, True),
-    )
-    last_rx = b""
-    for i in range(max(1, attempts)):
-        dtr0, rts0, dtr1, rts1 = polarities[i % len(polarities)]
-        try:
-            with serial.Serial(dev, baudrate=115200, timeout=0.4) as ser:
-                if reset_lines:
-                    ser.dtr = dtr0
-                    ser.rts = rts0
-                    time.sleep(0.25)
-                    ser.dtr = dtr1
-                    ser.rts = rts1
-                    time.sleep(0.2)
-                    try:
-                        ser.send_break(duration=0.08)
-                    except Exception:
-                        pass
+        with serial.Serial(dev, baudrate=PN532_BAUD, timeout=0.05) as ser:
+            # Due volte: dal sonno il primo comando puo' andare perso.
+            for _ in range(2):
+                if _pn532_chiedi(ser, b"\xD4\x02"):
+                    return PN532_BAUD
+            for baud in PN532_BAUD_ALTI:
+                ser.baudrate = baud
+                time.sleep(0.02)
+                if not _pn532_chiedi(ser, b"\xD4\x02"):
+                    continue
+                # SetSerialBaudRate(0x04 = 115200): il chip cambia solo dopo
+                # l'ACK dell'host.
+                if _pn532_chiedi(ser, b"\xD4\x10\x04"):
+                    ser.write(_PN532_ACK)
+                    ser.flush()
                     time.sleep(0.05)
-                ser.reset_input_buffer()
-                ser.write(b"\x55" * 32)
-                time.sleep(0.08)
-                ser.reset_input_buffer()
-                ser.write(fw)
-                time.sleep(0.25)
-                last_rx = ser.read(64)
-                if len(last_rx) >= 7 and 0xD5 in last_rx:
-                    try:
-                        ser.write(sam)
-                        time.sleep(0.12)
-                        ser.read(32)
-                    except Exception:
-                        pass
-                    LOG.info("PN532 UART ok su %s (tentativo %d, rx=%d)",
-                             path, i + 1, len(last_rx))
-                    return True
-        except Exception as e:
-            LOG.debug("uart_pn532_reset_and_wake %s: %s", dev, e)
-        time.sleep(0.35)
-    LOG.info("PN532 UART muto su %s (rx=%s)",
-             path, last_rx.hex() if last_rx else "0")
-    return False
+                ser.baudrate = PN532_BAUD
+                time.sleep(0.02)
+                if _pn532_chiedi(ser, b"\xD4\x02"):
+                    LOG.warning("PN532 era rimasto a %d baud: riportato a %d",
+                                baud, PN532_BAUD)
+                    return baud
+                LOG.warning("PN532 a %d baud, rientro a %d non riuscito",
+                            baud, PN532_BAUD)
+                return 0
+    except Exception as e:
+        LOG.debug("allinea_pn532 %s: %s", dev, e)
+    return 0
+
+
+def uart_pn532_responds(path: str) -> bool:
+    """True se il PN532 risponde (e da qui in poi e' a 115200)."""
+    return allinea_pn532(path) > 0
+
+
+def blocca_cambio_velocita() -> None:
+    """Impedisce a nfcpy di alzare la velocita': per un UID non serve.
+
+    nfcpy sceglie la prima velocita' che `stty` accetta e resta a 115200 se le
+    rifiuta tutte: qui gli si fa trovare uno `stty` che rifiuta.
+    """
+    from types import SimpleNamespace
+    from nfc.clf import pn532  # type: ignore
+    pn532.os = SimpleNamespace(system=lambda _cmd: 1, strerror=os.strerror)
 
 
 def disable_ch340_autosuspend() -> bool:
@@ -177,48 +188,11 @@ def disable_ch340_autosuspend() -> bool:
     return False
 
 
-def ensure_pn532_ready(path: str, attempts: int = 4) -> bool:
-    """Wake UART + verifica risposta PN532 prima di aprire nfcpy."""
-    disable_ch340_autosuspend()
-    dev = _uart_dev_from_nfcpy(path)
-    if dev and not os.path.exists(dev):
-        for _ in range(20):
-            if os.path.exists(dev):
-                break
-            time.sleep(0.5)
-    if uart_pn532_reset_and_wake(path, attempts=attempts, reset_lines=False):
-        time.sleep(0.4)
-        return True
-    LOG.info("PN532 wake UART senza risposta su %s", path)
-    return False
-
-
 NFC_USB_RESET_SCRIPT = "/opt/videocitofono/scripts/nfc-usb-reset.sh"
-NFC_PREP_STAMP = "/run/videocitofono-nfc-ready"
-NFC_PREP_STAMP_MAX_AGE = 120.0
-
-
-def nfc_prep_mode() -> str:
-    """'skip' se prep recente (boot systemd), altrimenti 'recover' (restart servizio)."""
-    if os.path.isfile(NFC_PREP_STAMP):
-        age = time.time() - os.path.getmtime(NFC_PREP_STAMP)
-        if age < NFC_PREP_STAMP_MAX_AGE:
-            return "skip"
-    return "recover"
-
-
-def nfc_recover_mode(n: int) -> str:
-    """Ciclo recover (CH340) -> hard (xhci CH340) -> power (VBUS)."""
-    return USB_RECOVER_MODES[int(n) % len(USB_RECOVER_MODES)]
 
 
 def prepare_nfc_hardware(mode: str = "recover") -> bool:
-    """Reset software del PN532 (CH340 / xhci / VBUS). Niente stacco USB."""
-    if mode == "boot" and os.path.isfile(NFC_PREP_STAMP):
-        age = time.time() - os.path.getmtime(NFC_PREP_STAMP)
-        if age < NFC_PREP_STAMP_MAX_AGE:
-            LOG.info("NFC prepare: skip reset USB (prep %.0fs fa), solo wake", age)
-            return _prepare_nfc_hardware_inline()
+    """Reset software del CH340. Niente stacco USB."""
     if os.path.isfile(NFC_USB_RESET_SCRIPT):
         try:
             r = subprocess.run(
@@ -226,11 +200,6 @@ def prepare_nfc_hardware(mode: str = "recover") -> bool:
                 capture_output=True, text=True, timeout=120, check=False)
             if r.returncode == 0:
                 LOG.info("NFC prepare (%s): ok", mode)
-                try:
-                    with open(NFC_PREP_STAMP, "w", encoding="ascii") as f:
-                        f.write(str(time.time()))
-                except OSError:
-                    pass
                 return True
             LOG.warning("NFC prepare (%s) rc=%s: %s",
                         mode, r.returncode, (r.stderr or r.stdout or "")[-200:])
@@ -240,7 +209,7 @@ def prepare_nfc_hardware(mode: str = "recover") -> bool:
 
 
 def _prepare_nfc_hardware_inline() -> bool:
-    """Fallback senza script systemd (solo wake UART, no libnfc)."""
+    """Ripiego se lo script di reset manca o fallisce (solo UART)."""
     dev = "/dev/ttyUSB0"
     if not os.path.exists(dev):
         for _ in range(15):
@@ -248,7 +217,7 @@ def _prepare_nfc_hardware_inline() -> bool:
                 break
             time.sleep(1)
     disable_ch340_autosuspend()
-    return ensure_pn532_ready("tty:USB0:pn532", attempts=6) or os.path.exists(dev)
+    return uart_pn532_responds("tty:USB0:pn532") or os.path.exists(dev)
 
 
 def discover_tty_pn532_paths() -> List[str]:
@@ -312,6 +281,7 @@ class NfcReader:
         self._last_uid: Optional[str] = None
         self._last_uid_ts: float = 0.0
         # Per enroll one-shot
+        self._iscrivendo = False
         self._enroll_event = threading.Event()
         self._enroll_uid: Optional[str] = None
         self._available: Optional[bool] = None
@@ -319,12 +289,8 @@ class NfcReader:
         self._device_idx = 0
         self._open_failures = 0
         self._last_serial_close_ts = 0.0
-        self._hw_prep_done = bool(hw_prep_done)
-        self._usb_recoveries = 0
-        self._last_usb_recover_ts = time.time()
-        self._pending_usb_recover = False
+        self._last_usb_recover = 0.0
         self._listen_ok = False
-        self._recover_lock = threading.Lock()
         self._tty_was_present = True
         self._tty_lost_ts = 0.0
         self._status_cb: Optional[Callable[[], None]] = None
@@ -354,12 +320,6 @@ class NfcReader:
         if self._device_idx >= len(self._device_candidates):
             self._device_idx = 0
         self.device = self._device_candidates[self._device_idx]
-
-    def _reset_device_primary(self) -> None:
-        self._device_idx = 0
-        self._sync_device_candidates()
-        if self._device_candidates:
-            self.device = self._device_candidates[0]
 
     def _wait_usb_settle(self) -> bool:
         """Attende stabilizzazione USB Pi dopo chiusura seriale."""
@@ -459,8 +419,12 @@ class NfcReader:
             return None
         self._enroll_event.clear()
         self._enroll_uid = None
-        if self._enroll_event.wait(timeout=timeout_sec):
-            return self._enroll_uid
+        self._iscrivendo = True
+        try:
+            if self._enroll_event.wait(timeout=timeout_sec):
+                return self._enroll_uid
+        finally:
+            self._iscrivendo = False
         self._last_error = "timeout: nessun tag rilevato"
         return None
 
@@ -473,17 +437,21 @@ class NfcReader:
             uid = ""
         if not uid:
             return False
-        now = time.time()
-        # Soddisfa enroll one-shot
-        if not self._enroll_event.is_set():
-            self._enroll_uid = uid
-            self._enroll_event.set()
-        # Debounce sullo stesso UID
-        if (uid == self._last_uid
-                and (now - self._last_uid_ts) < self.cooldown_sec):
-            return False
+        now = time.monotonic()
+        # L'attesa riparte a ogni lettura: un badge lasciato appoggiato al
+        # lettore vale una volta sola.
+        ripetuto = (uid == self._last_uid
+                    and (now - self._last_uid_ts) < self.cooldown_sec)
         self._last_uid = uid
         self._last_uid_ts = now
+        if self._iscrivendo:
+            # Il badge da registrare non deve anche aprire o dare errore.
+            if not self._enroll_event.is_set():
+                self._enroll_uid = uid
+                self._enroll_event.set()
+            return False
+        if ripetuto:
+            return False
         LOG.info("NFC tag: %s", uid)
         if self.on_tag:
             try:
@@ -512,15 +480,31 @@ class NfcReader:
             pass
         self._mark_serial_closed()
 
+    def _recupera_ch340(self) -> None:
+        """Chip muto da molti tentativi: reset del solo adattatore USB."""
+        now = time.monotonic()
+        if (self._open_failures < NFC_OPEN_FAILS_BEFORE_USB
+                or (self._last_usb_recover and now - self._last_usb_recover
+                    < USB_RECOVER_COOLDOWN_SEC)):
+            return
+        self._last_usb_recover = now
+        LOG.warning("NFC: chip muto, reset software dell'adattatore USB")
+        prepare_nfc_hardware(USB_RECOVER_MODE)
+        self._mark_serial_closed()
+
     def _loop(self) -> None:
         """Ascolto continuo: esce solo su stop() esplicito.
 
         clf.connect(rdwr=...) di nfcpy e' troppo aggressivo per i cloni
         cinesi (CZ10) con UART HSU. Usiamo clf.sense().
-        Dopo spegnimento il PN532 e' gia' resettato: si ritenta nfcpy.
-        Un reset DWC3 al massimo (mai VBUS: spegne anche il touch)."""
+        Prima di ogni apertura si ritrova il chip a qualunque velocita' sia
+        rimasto: cosi' si riprende da solo, senza spegnere il Pi."""
         import nfc  # type: ignore
         from nfc.clf import RemoteTarget  # type: ignore
+        try:
+            blocca_cambio_velocita()
+        except Exception as e:
+            LOG.warning("NFC: velocita' di nfcpy non bloccata: %s", e)
         self._emit_status()
         backoff = 2.0
         # Solo 106A (MIFARE/NTAG): 106B/FeliCa ogni 80ms satura i cloni HSU.
@@ -540,48 +524,20 @@ class NfcReader:
                     LOG.info("NFC: tty ricomparso (assente %.0fs)", gone)
                     self._open_failures = 0
                     self._listen_ok = False
-                    if gone >= 60.0:
-                        self._usb_recoveries = 0
                 self._tty_was_present = tty_now
-                now = time.time()
-                if (self._listen_ok
-                        and self._open_failures >= 5
-                        and now - self._last_usb_recover_ts >= USB_RECOVER_RETRY_SEC):
-                    self._listen_ok = False
                 disable_ch340_autosuspend()
-                if (not self._listen_ok
-                        and self._open_failures >= NFC_OPEN_FAILS_BEFORE_USB
-                        and self._usb_recoveries < USB_RECOVER_MAX
-                        and now - self._last_usb_recover_ts
-                        >= USB_RECOVER_COOLDOWN_SEC):
-                    with self._recover_lock:
-                        now = time.time()
-                        if (self._usb_recoveries < USB_RECOVER_MAX
-                                and now - self._last_usb_recover_ts
-                                >= USB_RECOVER_COOLDOWN_SEC):
-                            mode = nfc_recover_mode(self._usb_recoveries)
-                            self._usb_recoveries += 1
-                            self._last_usb_recover_ts = time.time()
-                            LOG.warning(
-                                "NFC: reset software %s (%d/%d)",
-                                mode, self._usb_recoveries, USB_RECOVER_MAX)
-                            prepare_nfc_hardware(mode)
-                            self._mark_serial_closed()
-                            self._open_failures = 0
-                    self._stop.wait(USB_RECOVER_SETTLE_SEC)
-                    if self._stop.is_set():
-                        break
-                    self._mark_serial_closed()
-                    if not self._wait_usb_settle():
-                        break
                 if not self._wait_usb_settle():
                     break
+                if self.device.startswith("tty:"):
+                    if not allinea_pn532(self.device):
+                        self._recupera_ch340()
+                        raise OSError(errno.ETIMEDOUT,
+                                      "PN532 muto a ogni velocita'")
                 self._clf = nfc.ContactlessFrontend(self.device)
                 self._disable_pn532_sleep(self._clf)
                 self._ready.set()
                 self._last_error = None
                 self._open_failures = 0
-                self._usb_recoveries = 0
                 self._listen_ok = True
                 LOG.info("NFC reader pronto: %s", self._clf.device)
                 self._emit_status()
@@ -594,7 +550,7 @@ class NfcReader:
                     except (IOError, OSError):
                         consec_err += 1
                         disable_ch340_autosuspend()
-                        if consec_err > 40:
+                        if consec_err > 15:
                             LOG.warning("NFC sense instabile, riapro il chip")
                             break
                         self._stop.wait(0.2)
@@ -639,24 +595,13 @@ class NfcLibrary:
 
     def _load(self) -> None:
         with self._lock:
-            try:
-                if os.path.exists(self.path):
-                    with open(self.path, "r", encoding="utf-8") as f:
-                        self._data = json.load(f) or {}
-                else:
-                    self._data = {}
-            except Exception as e:
-                LOG.warning("nfc lib load err: %s", e)
-                self._data = {}
+            self._data = leggi_json(self.path, dict) or {}
 
     def _save(self) -> None:
         with self._lock:
             try:
-                os.makedirs(os.path.dirname(self.path), exist_ok=True)
-                tmp = self.path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(self._data, f, ensure_ascii=False, indent=2)
-                os.replace(tmp, self.path)
+                scrivi_testo(self.path, json.dumps(
+                    self._data, ensure_ascii=False, indent=2))
             except Exception as e:
                 LOG.error("nfc lib save err: %s", e)
 

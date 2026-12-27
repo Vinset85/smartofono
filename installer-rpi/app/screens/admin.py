@@ -1,8 +1,13 @@
-"""Schermata Admin: enroll/revoca PIN, NFC, volto. Sblocco con PIN admin."""
+"""Schermata Admin: PIN, PIN ospite, NFC, volto e PIN admin.
+
+Gestisce gli accessi direttamente sul pannello, anche senza Home Assistant.
+Sblocco con PIN admin (5 tocchi in alto sulla Home).
+"""
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import List
 
 from kivy.clock import Clock
@@ -25,6 +30,30 @@ class AdminScreen(BgScreen):
         self.messaggio = ""
         self._refresh()
 
+    def on_leave(self, *_):
+        # Chiude la tastiera a schermo e non lascia PIN in vista.
+        for chiave in ("nome", "pin"):
+            box = self.ids.get(chiave)
+            if box is not None:
+                box.focus = False
+                box.text = ""
+        self.messaggio = ""
+
+    def attivita(self) -> None:
+        """La tastiera a schermo sta fuori da questa schermata: senza questo,
+        scrivendo, lo screensaver partirebbe lo stesso."""
+        ctx = getattr(self, "app_ctx", None)
+        if ctx is not None:
+            ctx.activity_touch()
+
+    def _avvisa_ha(self, *metodi: str) -> None:
+        """Aggiorna gli elenchi su HA, se c'e'."""
+        for m in metodi:
+            try:
+                getattr(self.app_ctx.app, m)()
+            except Exception as e:
+                LOG.debug("admin %s err: %s", m, e)
+
     def _nome(self) -> str:
         box = self.ids.get("nome")
         return (box.text if box is not None else "").strip().replace(" ", "_")[:64]
@@ -40,6 +69,14 @@ class AdminScreen(BgScreen):
                 lines.append(f"PIN  {u.get('nome')}  ({u.get('ruolo')}, {u.get('apre')})")
         except Exception as e:
             LOG.debug("admin pin list err: %s", e)
+        try:
+            for g in self._ospiti_attivi():
+                scad = time.strftime("%d/%m %H:%M", time.localtime(g["expires_ts"]))
+                lines.append(
+                    f"Ospite  {g.get('label') or '-'}  fino al {scad}  "
+                    f"({g.get('uses', 0)}/{g.get('max_uses', 1)} ingressi)")
+        except Exception as e:
+            LOG.debug("admin guest list err: %s", e)
         try:
             lib = self.app_ctx.nfc_lib
             if lib is not None:
@@ -75,6 +112,63 @@ class AdminScreen(BgScreen):
         self.messaggio = "PIN rimosso" if ok else "utente non trovato"
         self._refresh()
 
+    def _ospiti_attivi(self) -> list:
+        gp = self.app_ctx.guest_pins
+        if gp is None:
+            return []
+        ora = time.time()
+        return [g for g in gp.list(include_inactive=False)
+                if g.get("expires_ts", 0) >= ora
+                and g.get("uses", 0) < g.get("max_uses", 1)]
+
+    def guest_create(self) -> None:
+        """PIN ospite valido 24 ore per un ingresso, come quello di HA."""
+        self.app_ctx.activity_touch()
+        gp = self.app_ctx.guest_pins
+        if gp is None:
+            self.messaggio = "PIN ospite non disponibile"
+            return
+        nome = self._nome() or "Ospite"
+        rid, pin = gp.create(label=nome, valid_hours=24, max_uses=1, scope="porta",
+                             rifiuta=self.app_ctx.pin_manager.rifiuto)
+        self.app_ctx.record_event("guest_created", method="guest", user="ospite",
+                                  meta={"id": rid, "label": nome, "da": "pannello"})
+        self.messaggio = f"PIN per {nome}: {pin} (24 ore, 1 ingresso)"
+        self._avvisa_ha("_publish_guest_pin_list")
+        self._refresh()
+
+    def guest_revoke(self) -> None:
+        self.app_ctx.activity_touch()
+        gp = self.app_ctx.guest_pins
+        nome = self._nome()
+        if gp is None or not nome:
+            self.messaggio = "Serve il nome dell'ospite"
+            return
+        n = sum(1 for g in self._ospiti_attivi()
+                if (g.get("label") or "").strip().replace(" ", "_").lower()
+                == nome.lower() and gp.revoke(g["id"]))
+        self.messaggio = f"Revocati {n} PIN ospite" if n else "ospite non trovato"
+        if n:
+            self.app_ctx.record_event("guest_revoked", method="guest",
+                                      meta={"label": nome, "n": n})
+            self._avvisa_ha("_publish_guest_pin_list")
+        self._refresh()
+
+    def set_admin_pin(self) -> None:
+        self.app_ctx.activity_touch()
+        try:
+            self.app_ctx.pin_manager.set_admin_pin(self._pin())
+        except ValueError as e:
+            self.messaggio = str(e)
+            return
+        except Exception as e:
+            LOG.error("admin pin err: %s", e)
+            self.messaggio = "PIN admin non salvato"
+            return
+        self.app_ctx.record_event("admin_pin_changed", method="admin")
+        self.messaggio = "PIN admin cambiato"
+        self._refresh()
+
     def nfc_enroll(self) -> None:
         self.app_ctx.activity_touch()
         nome = self._nome()
@@ -96,6 +190,7 @@ class AdminScreen(BgScreen):
                     return
                 lib.add(uid, nome, "porta", "")
                 self.messaggio = f"Badge {uid[:8]}… associato a {nome}"
+                self._avvisa_ha("_publish_nfc_library")
                 self._refresh()
             Clock.schedule_once(_done, 0)
 
@@ -110,6 +205,7 @@ class AdminScreen(BgScreen):
             return
         n = lib.remove_user(nome)
         self.messaggio = f"Rimossi {n} badge" if n else "nessun badge"
+        self._avvisa_ha("_publish_nfc_library")
         self._refresh()
 
     def face_enroll(self) -> None:
@@ -131,10 +227,13 @@ class AdminScreen(BgScreen):
                 sess.acquire("face")
                 try:
                     bgr = None
-                    for _ in range(8):
-                        bgr = sess.capture("face")
-                        if bgr is not None:
-                            break
+                    # I primi fotogrammi sono scuri: esposizione e bianco si
+                    # assestano in circa un secondo.
+                    for _ in range(12):
+                        f = sess.capture("face")
+                        if f is not None:
+                            bgr = f
+                        time.sleep(0.1)
                     if bgr is None:
                         msg = "camera assente"
                     else:
@@ -167,6 +266,7 @@ class AdminScreen(BgScreen):
 
     def _face_done(self, msg: str) -> None:
         self.messaggio = msg
+        self._avvisa_ha("_publish_volti_library")
         self._refresh()
 
     def face_delete(self) -> None:
@@ -179,4 +279,5 @@ class AdminScreen(BgScreen):
             self.messaggio = str(e)[:80]
             return
         self.messaggio = "volto rimosso" if ok else "volto non trovato"
+        self._avvisa_ha("_publish_volti_library")
         self._refresh()

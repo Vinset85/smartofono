@@ -18,38 +18,31 @@ Applicazione GUI Kivy per il pannello esterno del videocitofono. Gestisce:
 ```
 installer-rpi/
 ├── app/
-│   ├── main.py                       # entry point Kivy
-│   ├── videocitofono.kv              # styling tutte le schermate
-│   ├── requirements.txt
-│   ├── config/
-│   │   └── config.example.yaml       # copiare in config.yaml
+│   ├── main.py                 # punto d'ingresso: stato, eventi, comandi MQTT
+│   ├── videocitofono.kv        # aspetto di tutte le schermate
+│   ├── config/                 # config.example.yaml, da copiare in config.yaml
+│   ├── screens/                # home, chiamata, conversazione, PIN, volto, NFC, admin
 │   ├── modules/
-│   │   ├── config.py                 # caricamento YAML
-│   │   ├── mqtt_client.py            # paho-mqtt publisher
-│   │   ├── livekit_client.py         # sessione WebRTC verso HA
-│   │   ├── audio_backchannel.py      # talkback + AEC
-│   │   ├── cmd_auth.py               # token sui comandi MQTT
-│   │   ├── ha_client.py              # REST -> Home Assistant
-│   │   ├── pin_manager.py            # bcrypt + lockout
-│   │   ├── face_recognition_stub.py  # recognizer dlib (il nome e' storico)
-│   │   ├── face_arcface.py           # recognizer ArcFace, quello in uso
-│   │   └── camera.py                 # picamera2 (preferito) / opencv
-│   ├── screens/
-│   │   ├── home.py
-│   │   ├── calling.py
-│   │   ├── pin.py
-│   │   ├── face.py
-│   │   └── placeholders.py           # result, screensaver
-│   └── assets/                       # icone, avatar, placeholder camera
-├── tests/
-│   └── test_smoke.py                 # auth, PIN ospite, face, backup
-├── systemd/
-│   └── videocitofono.service         # autostart su graphical.target
-├── scripts/
-│   ├── install.sh                    # installer one-shot su Pi
-│   ├── deploy.sh                     # rsync + install + riavvio da Mac
-│   └── merge_nfc_config.py           # merge sezione nfc sul Pi (solo se assente)
-└── README.md
+│   │   ├── door_gpio.py        # impulso locale su GPIO12/13
+│   │   ├── pin_manager.py      # PIN con bcrypt e blocco; guest_pin.py per gli ospiti
+│   │   ├── nfc_reader.py       # PN532, con ripristino automatico del lettore
+│   │   ├── face_engine.py      # volto: face_arcface.py, o dlib in alternativa
+│   │   ├── face_verify.py      # regole di apertura: votazione e battito (liveness.py)
+│   │   ├── livekit_client.py   # videochiamata
+│   │   ├── mqtt_client.py      # eventi e comandi; cmd_auth.py verifica il token
+│   │   ├── connectivity.py     # capisce se Home Assistant c'e' o no
+│   │   ├── atomico.py          # scritture che resistono a un distacco di corrente
+│   │   └── health.py           # telemetria e stato dei sottosistemi
+│   └── assets/                 # icone, sfondi, suoni
+├── tests/                      # girano anche senza Raspberry, solo stdlib
+├── config/                     # go2rtc, Mosquitto, aggiornamenti automatici
+├── systemd/                    # servizio, guardiano del kiosk, volume microfono
+└── scripts/
+    ├── deploy.sh               # dal Mac: copia, installa, riavvia
+    ├── install.sh              # sul Pi: pacchetti, venv, servizi, permessi
+    ├── restore-backup.sh       # ripristina un backup giornaliero
+    ├── copia-per-ha.sh         # consegna l'ultimo backup al mini PC
+    └── diagnose_nfc.sh, face_diag.py   # diagnosi a mano
 ```
 
 ## Installazione su RPi5
@@ -70,8 +63,8 @@ Lo script sincronizza la cartella, esegue `install.sh` (venv, pip, copia in `/op
 ### Installazione manuale sul Pi
 
 ```bash
-rsync -avz installer-rpi/ vinset@192.168.1.52:/home/vinset/videocitofono-installer/
-ssh vinset@192.168.1.52
+rsync -avz installer-rpi/ vinset@192.168.1.185:/home/vinset/videocitofono-installer/
+ssh vinset@192.168.1.185
 cd /home/vinset/videocitofono-installer
 ./scripts/install.sh
 ```
@@ -118,7 +111,7 @@ journalctl -u videocitofono -f
 | `home`        | Header + lista campanelli + metodi accesso (PIN/Volto/NFC)                     |
 | `calling`     | Chiamata in corso (preview camera locale, timer, annulla, MQTT publish)        |
 | `pin`         | Tastierino numerico, verifica bcrypt, lockout dopo N tentativi                 |
-| `face`        | Preview camera + scansione continua (ArcFace o dlib)                          |
+| `face`        | Preview camera + verifica del volto (ArcFace o dlib) e battito di ciglia      |
 | `nfc`         | Lettura badge dal PN532, con cooldown                                          |
 | `result`      | Esito accesso (✓/✗) con auto-return                                            |
 | `screensaver` | Orologio + data dopo `screensaver_timeout_sec` (default 60s)                   |
@@ -129,6 +122,25 @@ PIN, NFC e volto si verificano sul Raspberry. L'impulso esce in locale,
 **GPIO12 pin 32** (porta) e **GPIO13 pin 33** (cancello), 1 s, 3,3 V, massa
 pin 30/34. HA riceve REST e MQTT solo se è raggiungibile: se è giù l'apertura
 avviene lo stesso. Configurazione in `relay:` di `config.yaml`.
+
+Il volto apre solo dopo un **battito di ciglia**, sia dalla schermata Volto sia
+con la scansione automatica: ferma le foto, non un video del volto mostrato da un
+telefono. Senza dlib il battito non si misura e il volto non apre. Si disattiva
+con `face_recognition.liveness_enabled` e `auto_recognize.require_liveness`.
+Al buio la schermata Volto diventa bianca e illumina il viso.
+
+**PIN**: quelli banali (cifre uguali o in fila) non si possono creare. Troppi
+errori bloccano il tastierino per 5, poi 10, 20, 40 e 60 minuti, con avviso ai
+telefoni; un PIN giusto azzera il conto.
+
+**NFC**: i telefoni cambiano UID a ogni lettura, perciò non si possono
+registrare come badge.
+
+## Chiamata
+
+Senza risposta si chiude dopo 60 secondi, in conversazione dopo 10 minuti. Se
+chi ha risposto perde la rete, il pannello lo aspetta 20 secondi. Se rispondono
+in due si sente e si vede solo il primo; l'altro subentra quando il primo esce.
 
 GPIO12 è solo il comando. I 12 V della serratura possono uscire dall'header
 dell'HAT PoE (F), così in blackout restano sotto l'UPS dello switch: schema
@@ -141,6 +153,8 @@ e specifiche della serratura in
 | ---------------------------- | ------------------------------------------------------------------------ |
 | `videocitofono/chiamata`     | `{"stato":"chiamata_in_corso","campanello":"famiglia_rossi"}`         |
 | `videocitofono/chiamata`     | `{"stato":"annullata","campanello":"famiglia_rossi"}`                 |
+| `videocitofono/visitatore/foto` | JPEG 640x360 di chi suona                                             |
+| `videocitofono/evento`       | `{"tipo":"pin_blocco","dati":{"minuti":5}}`                            |
 | `videocitofono/apertura`     | `{"metodo":"pin","utente":"Admin","scope":"porta"}`                      |
 | `videocitofono/evento`       | `{"tipo":"boot","dati":{"versione":"1.5.3"}}`                            |
 
@@ -207,6 +221,18 @@ Solo un utente con `ruolo: admin` entra in Admin (iscrizione/revoca PIN, NFC, vo
 
 Reed antimanomissione GPIO27: `tamper.enabled` resta `false` finché il contatto non è montato.
 
+## Copie di sicurezza e aggiornamenti
+
+L'app fa una copia al giorno in `/opt/videocitofono/backups` e ne tiene 7. Ogni
+mattina Home Assistant preleva l'ultima (`installer-ha/pyscript/copia_pi.py`,
+istruzioni in `installer-ha/README.md`). Per ripristinarla su un Pi nuovo:
+`sudo ./scripts/restore-backup.sh vc-backup-....tar.gz`.
+
+`unattended-upgrades` installa da solo i soli aggiornamenti di sicurezza di
+Debian, senza riavviare. Kernel, firmware e pacchetti Raspberry Pi restano a
+mano. Prova: `sudo unattended-upgrade --dry-run --debug`; registro in
+`/var/log/unattended-upgrades/`.
+
 ## Soak 48 h dopo ciclo PoE
 
 Dopo un distacco/riattacco PoE, lasciare l'impianto 48 h e verificare: servizio `videocitofono` attivo, NFC in ascolto, temperatura < 70 °C, nessun `over-current` USB ripetuto, backup giornaliero presente, HA health `status_summary=ok`.
@@ -216,4 +242,4 @@ Dopo un distacco/riattacco PoE, lasciare l'impianto 48 h e verificare: servizio 
 - **Font emoji**: i pulsanti usano emoji unicode (🔔, ⌫, ✓, ✗). Servono `fonts-noto-color-emoji` (installati dal `install.sh`).
 - **Cursore mouse**: nascosto con `Window.show_cursor=False` se `ui.cursor=false`.
 - **Risoluzione**: schermo 5.5" tipico 1280×720 o 1920×1080. Ricalibrare `dp` se necessario tramite `Config.set('graphics', 'density', ...)`.
-- **Camera live HA dashboard**: rimane gestita da `go2rtc` (stream `pi5cam_h264`). La `CameraPreview` di questa app è solo per preview UI locale (chiamata + face).
+- **Anteprima dal vivo nella dashboard**: la dà `go2rtc` (stream `pi5cam_h264`), acceso solo mentre qualcuno guarda. La chiamata passa invece da LiveKit.

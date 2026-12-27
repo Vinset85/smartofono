@@ -34,10 +34,11 @@ done
 # Niente elenchi di file scritti a mano: si scollavano da quello che c'e'
 # davvero nelle cartelle, e il risultato era una card che la dashboard
 # chiamava senza che nessuno l'avesse copiata.
-for py in "${ROOT}"/pyscript/*.py; do
-  [[ -f "${py}" ]] || continue
-  cp "${py}" "${HA_CONFIG}/pyscript/"
-  echo "    pyscript/$(basename "${py}")"
+install -d "${HA_CONFIG}/pyscript/modules"
+for py in "${ROOT}"/pyscript/*.py "${ROOT}"/pyscript/modules/*.py; do
+  rel="${py#"${ROOT}"/}"
+  cp "${py}" "${HA_CONFIG}/${rel}"
+  echo "    ${rel}"
 done
 
 for asset in "${ROOT}"/www/*; do
@@ -50,13 +51,6 @@ if [[ -f "${ROOT}/config/videocitofono_defaults.json" ]]; then
   cp "${ROOT}/config/videocitofono_defaults.json" "${HA_CONFIG}/videocitofono_defaults.json"
   echo "    videocitofono_defaults.json"
 fi
-
-install -d "${HA_CONFIG}/lovelace"
-for frag in "${ROOT}"/lovelace/videocitofono-*; do
-  [[ -f "${frag}" ]] || continue
-  cp "${frag}" "${HA_CONFIG}/lovelace/"
-  echo "    lovelace/$(basename "${frag}")"
-done
 
 install -d "${HA_CONFIG}/themes"
 for tema in "${ROOT}"/themes/*.yaml; do
@@ -86,4 +80,5 @@ fi
 echo
 echo "==> Fatto. Ora: Impostazioni > Sistema > Riavvia Home Assistant."
 echo "    Le card custom vanno aggiunte in Impostazioni > Dashboard >"
-echo "    Risorse, come /local/<nome>.js (modulo JavaScript)."
+echo "    Risorse, come /local/<nome>.js (modulo JavaScript). La dashboard di"
+echo "    esempio e' in lovelace/: vedi README.md."

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import os
 import socket
-from typing import Any, Optional
+from typing import Any
 
 LOG = logging.getLogger(__name__)
 

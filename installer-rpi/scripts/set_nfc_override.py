@@ -2,7 +2,6 @@
 """Imposta sezione nfc in config.override.yaml (abilitato, PN532 UART)."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import yaml

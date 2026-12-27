@@ -26,7 +26,7 @@ import os
 import shutil
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -50,6 +50,28 @@ def _safe_name(s: str) -> str:
     s = (s or "").strip()
     bad = '<>:"/\\|?*'
     return "".join(c for c in s if c not in bad).strip().replace(" ", "_")
+
+
+def difetto_foto(bgr: np.ndarray, bbox) -> str:
+    """Perche' una foto non va bene come campione, o "" se va bene. Una foto
+    scura o mossa somiglia un po' a tutti e peggiora il riconoscimento."""
+    import cv2  # type: ignore
+    h, w = bgr.shape[:2]
+    x1, y1 = max(0, int(bbox[0])), max(0, int(bbox[1]))
+    x2, y2 = min(w, int(bbox[2])), min(h, int(bbox[3]))
+    if x2 - x1 < 80 or y2 - y1 < 80:
+        return "Volto troppo lontano: avvicinati"
+    g = cv2.cvtColor(bgr[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+    luce = float(g.mean())
+    if luce < 45:
+        return "Foto troppo scura"
+    if luce > 215:
+        return "Foto troppo chiara"
+    # Stessa misura per tutte, altrimenti la nitidezza non e' confrontabile.
+    g = cv2.resize(g, (160, 160), interpolation=cv2.INTER_AREA)
+    if cv2.Laplacian(g, cv2.CV_64F).var() < 60:
+        return "Foto sfocata: resta fermo"
+    return ""
 
 
 class ArcFaceEngine:
@@ -209,48 +231,72 @@ class ArcFaceEngine:
             LOG.debug("encode_image_file err: %s", e)
             return None
 
-    def _encode_bgr(self, bgr: np.ndarray) -> Optional[np.ndarray]:
+    def _trova(self, bgr: np.ndarray, vicino=None):
+        """Volto da seguire: quello gia' inquadrato (`vicino`) se c'e' ancora,
+        altrimenti il piu' grande. Ritorna (riga di detection, punti) o None."""
+        righe, punti = self._app.det_model.detect(bgr, max_num=0, metric="default")
+        if righe is None or len(righe) == 0:
+            return None
+        i = int(np.argmax((righe[:, 2] - righe[:, 0]) * (righe[:, 3] - righe[:, 1])))
+        if vicino is not None and len(righe) > 1:
+            from modules.face_verify import sovrapposizione
+            s = [sovrapposizione(r, vicino) for r in righe]
+            if max(s) >= 0.3:
+                i = int(np.argmax(s))
+        return righe[i], punti[i]
+
+    def _volto(self, bgr: np.ndarray, vicino=None):
+        """(embedding L2-normalizzato, bbox) del volto principale, o None."""
         if not self._ensure_app():
             return None
         try:
-            faces = self._app.get(bgr)
+            trovato = self._trova(bgr, vicino)
+            if trovato is None:
+                return None
+            from insightface.app.common import Face  # type: ignore
+            riga, kps = trovato
+            f = Face(bbox=riga[:4], kps=kps, det_score=riga[4])
+            self._app.models["recognition"].get(bgr, f)
+            return f.normed_embedding.astype(np.float32), riga[:4]
         except Exception as e:
             LOG.debug("arcface get err: %s", e)
             return None
-        if not faces:
-            return None
-        # Scegli il volto piu' grande (di solito quello principale)
-        faces.sort(key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]),
-                   reverse=True)
-        emb = faces[0].normed_embedding  # gia' L2-normalizzato
-        return emb.astype(np.float32)
+
+    def _encode_bgr(self, bgr: np.ndarray) -> Optional[np.ndarray]:
+        v = self._volto(bgr)
+        return None if v is None else v[0]
 
     # ---- Match ----------------------------------------------------------
 
-    def scan_frame(self, rgb: np.ndarray) -> Optional[Dict[str, Any]]:
-        """Riceve un frame RGB (numpy h,w,3 uint8) e ritorna {nome,distance,...}
-        per il match piu' vicino sotto soglia, oppure None."""
-        if rgb is None or rgb.size == 0:
-            return None
-        if self._encs is None or len(self._labels) == 0:
+    def locate(self, rgb: np.ndarray, vicino=None):
+        """Solo il riquadro del volto, senza riconoscerlo (circa 10 ms)."""
+        if not self._ensure_app():
             return None
         try:
-            import cv2
-            bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-        except Exception:
-            bgr = rgb[..., ::-1]
-        emb = self._encode_bgr(bgr)
-        if emb is None:
+            v = self._trova(np.ascontiguousarray(rgb[..., ::-1]), vicino)
+        except Exception as e:
+            LOG.debug("arcface locate err: %s", e)
             return None
+        return None if v is None else v[0][:4]
+
+    def scan_frame(self, rgb: np.ndarray, vicino=None) -> Optional[Dict[str, Any]]:
+        """Frame RGB (h, w, 3 uint8). None se non c'e' un volto; altrimenti un
+        dict con `match`, `bbox` ed `emb`, e i dati della persona se registrata."""
+        if rgb is None or rgb.size == 0:
+            return None
+        v = self._volto(np.ascontiguousarray(rgb[..., ::-1]), vicino)
+        if v is None:
+            return None
+        emb, bbox = v
+        volto = {"bbox": bbox, "emb": emb}
+        if self._encs is None or not self._labels:
+            return {"match": False, "best_user": None, **volto}
         from modules.face_match import decide_match, user_min_distances
 
-        sims = self._encs @ emb
-        dists = (1.0 - sims).astype(np.float32)
-        user_dists = user_min_distances(dists.tolist(), self._labels)
-        result = decide_match(user_dists, self.match_threshold, self.match_margin)
-        if result is None:
-            return None
-        if not result.get("match"):
+        dists = (1.0 - self._encs @ emb).astype(np.float32)
+        result = decide_match(user_min_distances(dists.tolist(), self._labels),
+                              self.match_threshold, self.match_margin)
+        if not result["match"]:
             if result.get("borderline"):
                 LOG.info(
                     "ArcFace borderline: best=%s dist=%.3f 2nd=%s margin=%.3f reason=%s",
@@ -258,13 +304,11 @@ class ArcFaceEngine:
                     result.get("second_user"), result.get("margin", -1),
                     result.get("reject_reason"),
                 )
-            return result
-        nome = result["nome"]
-        meta = self.get_user_meta(nome)
-        best_sim = float(np.max(sims[np.array(self._labels) == nome]))
+            return {**result, **volto}
+        meta = self.get_user_meta(result["nome"])
         return {
             "match": True,
-            "nome": nome,
+            "nome": result["nome"],
             "distance": result["distance"],
             "similarity": 1.0 - result["distance"],
             "margin": result.get("margin"),
@@ -272,15 +316,13 @@ class ArcFaceEngine:
             "borderline": result.get("borderline", False),
             "genere": meta.get("genere", ""),
             "apre": meta.get("apre", "porta"),
+            **volto,
         }
 
     # ---- User meta ------------------------------------------------------
 
     def _user_dir(self, nome: str) -> str:
         return os.path.join(self.storage_dir, _safe_name(nome))
-
-    def _meta_path(self, nome: str) -> str:
-        return os.path.join(self._user_dir(nome), _META_FN)
 
     def _load_meta(self, user_dir: str) -> Dict[str, Any]:
         p = os.path.join(user_dir, _META_FN)
@@ -386,7 +428,6 @@ class ArcFaceEngine:
         if ext_l not in _IMG_EXT:
             ext_l = ".jpg"
         # Decode + validazione volto via insightface (se disponibile)
-        emb: Optional[np.ndarray] = None
         if self._ensure_app():
             try:
                 import cv2  # type: ignore
@@ -396,14 +437,17 @@ class ArcFaceEngine:
                     return {"ok": False,
                             "msg": "Immagine non decodificabile",
                             "n_foto": 0}
-                emb = self._encode_bgr(bgr)
+                volto = self._volto(bgr)
             except Exception as e:
                 LOG.debug("enroll decode err: %s", e)
-                emb = None
-            if emb is None:
+                volto = None
+            if volto is None:
                 return {"ok": False,
                         "msg": "Nessun volto rilevato nella foto",
                         "n_foto": 0}
+            difetto = difetto_foto(bgr, volto[1])
+            if difetto:
+                return {"ok": False, "msg": difetto, "n_foto": 0}
         ud = self._user_dir(nome_s)
         os.makedirs(ud, exist_ok=True)
         ts = time.strftime("%Y%m%d-%H%M%S")

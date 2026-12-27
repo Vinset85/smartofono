@@ -173,7 +173,7 @@ def audit(logger: logging.Logger, event: str, **fields: Any) -> None:
     altri campi strutturati (es. user, method, scope, success).
 
     Esempio:
-        audit(LOG, "door_open", user="stefania", method="face",
+        audit(LOG, "door_open", user="giulia", method="face",
               scope="porta", success=True, distance=0.41)
     """
     logger.info("[audit] %s", event,

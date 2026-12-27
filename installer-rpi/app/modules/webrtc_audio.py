@@ -23,7 +23,6 @@ il proprio LiveKitSubscribeClient con video+audio.
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 from .livekit_client import LiveKitSubscribeClient
 

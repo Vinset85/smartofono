@@ -28,6 +28,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 
 LOG = logging.getLogger(__name__)
 
@@ -37,16 +38,24 @@ PIPER_BIN = os.path.join(PIPER_DIR, "piper", "piper")
 PIPER_VOICES_DIR = os.path.join(PIPER_DIR, "voices")
 PIPER_DEFAULT_VOICE = "it_IT-paola-medium"
 
-EDGE_DEFAULT_VOICE = "de-DE-SeraphinaMultilingualNeural"
+EDGE_DEFAULT_VOICE = "it-IT-IsabellaNeural"
 EDGE_CACHE_DIR = "/opt/videocitofono/data/tts-cache"
 # Il DAC della voiceHAT accetta solo 48 kHz: si consegna gia' in quel formato
 # per non far ricampionare al volo la catena audio.
 OUT_RATE = 48000
-# Il parlato viene compresso e portato a fondo scala: l'amplificatore della
-# voiceHAT ha guadagno fisso e senza questo il saluto resta troppo basso per
-# essere sentito da chi sta fuori.
-_FILTRO_LIVELLO = ("acompressor=threshold=-20dB:ratio=3:attack=5:release=120"
-                   ":makeup=4,alimiter=level_in=1:limit=0.97")
+# Senza internet la richiesta puo' restare appesa a lungo: chi e' alla porta
+# aspetta al massimo questo, poi parla Piper. Dopo un fallimento si va diretti
+# su Piper per un po', senza ripetere l'attesa a ogni saluto.
+EDGE_ATTESA_SEC = 2.5
+EDGE_PAUSA_SEC = 120.0
+# Pulizia e livellamento per il piccolo altoparlante della voiceHAT:
+# highpass 120 Hz evita che i bassi facciano gracchiare la capsula,
+# compressione leggera mantiene naturale il timbro senza farlo restare basso.
+_FILTRO_LIVELLO = (
+    "highpass=f=120,lowpass=f=7500,"
+    "acompressor=threshold=-20dB:ratio=2.5:attack=8:release=150:makeup=3,"
+    "alimiter=level_in=1:limit=0.95"
+)
 
 
 def _piper_available() -> tuple[bool, str]:
@@ -102,7 +111,7 @@ class Tts:
                  word_gap_ms: int = 50,
                  engine: str = "auto",
                  piper_voice: str = "",
-                 length_scale: float = 1.10,
+                 length_scale: float = 1.00,
                  noise_scale: float = 0.667,
                  noise_w: float = 0.8,
                  edge_voice: str = "",
@@ -133,6 +142,8 @@ class Tts:
         # controllo chi sta dall'altra parte sentirebbe l'eco del saluto.
         self._in_call = in_call if callable(in_call) else (lambda: False)
         self._sink = None  # risolto alla prima riproduzione
+        self._edge_pausa_fino = 0.0
+        self._edge_in_corso: set = set()
 
         engine = (engine or "auto").lower().strip()
         edge_ok = _edge_available()
@@ -249,9 +260,29 @@ class Tts:
         """Riproduce la frase con la voce neurale. False se non ci riesce."""
         wav = self.percorso_cache(text)
         if not os.path.isfile(wav):
-            if not self.prepara(text):
+            if not self._prepara_con_limite(text, wav):
                 return False
         return self._riproduci(wav)
+
+    def _prepara_con_limite(self, text: str, wav: str) -> bool:
+        if time.monotonic() < self._edge_pausa_fino or wav in self._edge_in_corso:
+            return False
+        esito = []
+        self._edge_in_corso.add(wav)
+
+        def _lavora() -> None:
+            try:
+                esito.append(self.prepara(text))
+            finally:
+                self._edge_in_corso.discard(wav)
+
+        th = threading.Thread(target=_lavora, daemon=True, name="tts-edge")
+        th.start()
+        th.join(EDGE_ATTESA_SEC)
+        if esito and esito[0]:
+            return True
+        self._edge_pausa_fino = time.monotonic() + EDGE_PAUSA_SEC
+        return False
 
     def prepara(self, text: str) -> bool:
         """Sintetizza e mette in cache una frase, senza riprodurla.
@@ -300,6 +331,38 @@ class Tts:
                 except OSError:
                     pass
 
+    def prepara_utenti(self, utenti) -> None:
+        """Pre-genera in background i saluti di tutti gli utenti registrati.
+
+        Cosi' la voce neurale e' pronta da disco (zero ritardo dopo il suono
+        di apertura) e funziona anche se manca internet."""
+        if not self.is_available() or self.engine != "edge":
+            return
+        from modules.greetings import all_greetings
+        frasi: list[str] = []
+        for u in (utenti or []):
+            if not isinstance(u, dict):
+                continue
+            nome = str(u.get("nome") or u.get("name") or "").strip()
+            genere = str(u.get("genere") or u.get("gender") or "")
+            if not nome:
+                continue
+            for f in all_greetings(nome, genere):
+                if f not in frasi and not os.path.isfile(self.percorso_cache(f)):
+                    frasi.append(f)
+        if not frasi:
+            return
+
+        def _lavora() -> None:
+            for f in frasi:
+                if not self.prepara(f):
+                    # Se manca rete inutile insistere su tutte le altre frasi.
+                    return
+
+        threading.Thread(
+            target=_lavora, name="tts-precache", daemon=True,
+        ).start()
+
     def _riproduci(self, wav: str) -> bool:
         """Manda il wav all'altoparlante, diretto se non siamo in chiamata."""
         if self._sink is None:
@@ -344,7 +407,22 @@ class Tts:
             "--noise_w", f"{self.noise_w:.3f}",
             "--sentence_silence", "0.25",
         ]
-        aplay_cmd = ["aplay", "-q", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"]
+        if self._sink is None:
+            self._sink = _sink_altoparlante()
+        try:
+            in_call = bool(self._in_call())
+        except Exception:
+            in_call = False
+        if shutil.which("paplay"):
+            play_cmd = [
+                "paplay", "--raw", "--rate=22050", "--format=s16le",
+                "--channels=1",
+                "--volume=%d" % int(65536 * max(0.0, min(1.0, self.volume))),
+            ]
+            if self._sink and not in_call:
+                play_cmd.append("--device=" + self._sink)
+        else:
+            play_cmd = ["aplay", "-q", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"]
 
         try:
             p1 = subprocess.Popen(
@@ -367,20 +445,21 @@ class Tts:
             LOG.debug("piper: output vuoto per testo=%r", text[:60])
             return
 
-        # Applica gain (volume) sul raw PCM S16_LE.
-        gain = float(self.volume)
-        if abs(gain - 1.0) > 0.01:
-            try:
-                import numpy as np
-                arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
-                arr = np.clip(arr * gain, -32768.0, 32767.0).astype(np.int16)
-                raw = arr.tobytes()
-            except Exception as e:
-                LOG.debug("piper gain err: %s", e)
+        # Applica gain (volume) solo se non usiamo paplay (che gestisce --volume).
+        if play_cmd[0] == "aplay":
+            gain = float(self.volume)
+            if abs(gain - 1.0) > 0.01:
+                try:
+                    import numpy as np
+                    arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+                    arr = np.clip(arr * gain, -32768.0, 32767.0).astype(np.int16)
+                    raw = arr.tobytes()
+                except Exception as e:
+                    LOG.debug("piper gain err: %s", e)
 
         try:
             p2 = subprocess.Popen(
-                aplay_cmd,
+                play_cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
