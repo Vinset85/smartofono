@@ -39,7 +39,7 @@ fi
 LIVEKIT_IMAGE="livekit/livekit-server:v1.14.1"
 ISSUER_IMAGE="videocitofono-token-issuer:1"
 CADDY_IMAGE="caddy:2.11-alpine"
-REDIS_IMAGE="redis:7-alpine"
+REDIS_IMAGE="redis:8-alpine"
 EGRESS_IMAGE="livekit/egress:v1.16.0"
 
 # Segreti: env, poi file non versionato `.secrets` (KEY=value).
