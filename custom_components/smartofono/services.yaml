@@ -1,0 +1,9 @@
+apri_porta:
+  name: Apri porta
+  description: Invia il comando di apertura porta al videocitofono Smartofono.
+risveglia:
+  name: Risveglia schermo
+  description: Risveglia lo schermo del pannello esterno dallo standby.
+riavvia:
+  name: Riavvia pannello
+  description: Riavvia il servizio applicativo sul Raspberry Pi.

@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Smartofono",
+        "description": "Connect your Smartofono video intercom to Home Assistant.",
+        "data": {
+          "host": "Raspberry Pi IP address",
+          "mqtt_prefix": "MQTT topic prefix",
+          "cmd_secret": "MQTT command secret (optional)",
+          "token_url": "LiveKit Token Issuer URL"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "Smartofono discovered",
+        "description": "Do you want to set up the Smartofono found at {host}?"
+      }
+    },
+    "abort": {
+      "already_configured": "Smartofono is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Smartofono options",
+        "data": {
+          "host": "Raspberry Pi IP address",
+          "mqtt_prefix": "MQTT topic prefix",
+          "cmd_secret": "MQTT command secret (optional)",
+          "token_url": "LiveKit Token Issuer URL"
+        }
+      }
+    }
+  }
+}

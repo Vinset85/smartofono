@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configura Smartofono",
+        "description": "Collega il videocitofono Smartofono a Home Assistant.",
+        "data": {
+          "host": "Indirizzo IP del Raspberry Pi",
+          "mqtt_prefix": "Prefisso topic MQTT",
+          "cmd_secret": "Segreto comandi MQTT (opzionale)",
+          "token_url": "URL Token Issuer LiveKit"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "Smartofono rilevato",
+        "description": "Vuoi configurare il videocitofono trovato su {host}?"
+      }
+    },
+    "abort": {
+      "already_configured": "Smartofono è già configurato."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni Smartofono",
+        "data": {
+          "host": "Indirizzo IP del Raspberry Pi",
+          "mqtt_prefix": "Prefisso topic MQTT",
+          "cmd_secret": "Segreto comandi MQTT (opzionale)",
+          "token_url": "URL Token Issuer LiveKit"
+        }
+      }
+    }
+  }
+}

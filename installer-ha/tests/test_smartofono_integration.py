@@ -1,0 +1,40 @@
+"""Test di integrità per l'integrazione HA custom_components/smartofono."""
+from __future__ import annotations
+
+import json
+import py_compile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+COMP = REPO / "custom_components" / "smartofono"
+
+
+def test_hacs_e_manifest_validi():
+    hacs = json.loads((REPO / "hacs.json").read_text())
+    assert hacs["name"] == "Smartofono"
+
+    manifest = json.loads((COMP / "manifest.json").read_text())
+    assert manifest["domain"] == "smartofono"
+    assert manifest["config_flow"] is True
+    assert "mqtt" in manifest["dependencies"]
+    assert any(z.get("type") == "_smartofono._tcp.local." for z in manifest.get("zeroconf", []))
+
+
+def test_traduzioni_e_stringhe_valide():
+    for rel in ("strings.json", "translations/it.json", "translations/en.json"):
+        data = json.loads((COMP / rel).read_text())
+        assert "config" in data and "options" in data
+
+
+def test_moduli_python_compilano():
+    py_files = sorted(COMP.glob("*.py"))
+    assert len(py_files) >= 6
+    for p in py_files:
+        py_compile.compile(str(p), doraise=True)
+
+
+def test_card_frontend_incluse():
+    www = COMP / "www"
+    assert (www / "vc-livekit-call.js").is_file()
+    assert (www / "vc-livekit.js").is_file()
+    assert any(www.glob("livekit-client-*.umd.min.js"))
