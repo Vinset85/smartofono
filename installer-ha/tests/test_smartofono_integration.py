@@ -41,6 +41,13 @@ def test_notifiche_senza_query_su_image_proxy():
     assert '"clear_notification"' in src
 
 
+def test_registro_eventi_usa_storage_privato():
+    src = (COMP / "history.py").read_text()
+    assert "from homeassistant.helpers.storage import Store" in src
+    assert "/config/www" not in src
+    assert "MAX_ENTRIES = 100" in src
+
+
 def test_card_frontend_incluse():
     www = COMP / "www"
     assert (www / "vc-livekit-call.js").is_file()

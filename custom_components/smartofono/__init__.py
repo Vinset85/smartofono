@@ -25,6 +25,7 @@ from .const import (
     STATIC_URL_PREFIX,
 )
 
+from .history import SmartofonoHistory
 from .notifications import SmartofonoNotifier
 
 _LOGGER = logging.getLogger(__name__)
@@ -93,12 +94,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def _handle_riavvia(_call: ServiceCall) -> None:
         await async_publish_cmd(hass, entry, "restart_app")
 
+    history = SmartofonoHistory(hass, entry)
+    await history.async_start()
+    hass.data[DOMAIN][f"{entry.entry_id}_history"] = history
+
+    async def _handle_pulisci_registro(_call: ServiceCall) -> None:
+        await history.async_clear()
+
     if not hass.services.has_service(DOMAIN, "apri_porta"):
         hass.services.async_register(DOMAIN, "apri_porta", _handle_apri_porta)
     if not hass.services.has_service(DOMAIN, "risveglia"):
         hass.services.async_register(DOMAIN, "risveglia", _handle_risveglia)
     if not hass.services.has_service(DOMAIN, "riavvia"):
         hass.services.async_register(DOMAIN, "riavvia", _handle_riavvia)
+    if not hass.services.has_service(DOMAIN, "pulisci_registro"):
+        hass.services.async_register(DOMAIN, "pulisci_registro", _handle_pulisci_registro)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     notifier = SmartofonoNotifier(hass, entry, async_publish_cmd)
@@ -117,6 +127,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     notifier = hass.data.get(DOMAIN, {}).pop(f"{entry.entry_id}_notifier", None)
     if notifier:
         await notifier.async_stop()
+    history = hass.data.get(DOMAIN, {}).pop(f"{entry.entry_id}_history", None)
+    if history:
+        await history.async_stop()
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)

@@ -7,3 +7,6 @@ risveglia:
 riavvia:
   name: Riavvia pannello
   description: Riavvia il servizio applicativo sul Raspberry Pi.
+pulisci_registro:
+  name: Pulisci registro eventi
+  description: Svuota il registro chiamate e audit salvato da Smartofono.

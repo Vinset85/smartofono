@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import build_device_info
-from .const import CONF_MQTT_PREFIX, DEFAULT_MQTT_PREFIX
+from .const import CONF_MQTT_PREFIX, DEFAULT_MQTT_PREFIX, DOMAIN
 
 
 async def async_setup_entry(
@@ -22,13 +22,15 @@ async def async_setup_entry(
     prefix = entry.options.get(
         CONF_MQTT_PREFIX, entry.data.get(CONF_MQTT_PREFIX, DEFAULT_MQTT_PREFIX)
     ).strip("/")
-    async_add_entities(
-        [
-            SmartofonoChiamataSensor(entry, prefix),
-            SmartofonoCampanelloSensor(entry, prefix),
-            SmartofonoHealthSensor(entry, prefix),
-        ]
-    )
+    entities: list[SensorEntity] = [
+        SmartofonoChiamataSensor(entry, prefix),
+        SmartofonoCampanelloSensor(entry, prefix),
+        SmartofonoHealthSensor(entry, prefix),
+    ]
+    history = hass.data.get(DOMAIN, {}).get(f"{entry.entry_id}_history")
+    if history is not None:
+        entities.append(SmartofonoRegistroSensor(entry, history))
+    async_add_entities(entities)
 
 
 def _parse_chiamata(payload: str) -> tuple[str, str | None]:
@@ -124,3 +126,31 @@ class SmartofonoHealthSensor(_BaseMqttSensor):
         self._unsub = await mqtt.async_subscribe(
             self.hass, f"{self._prefix}/health", _msg, qos=0
         )
+
+
+class SmartofonoRegistroSensor(SensorEntity):
+    _attr_has_entity_name = True
+    _attr_name = "Registro eventi"
+    _attr_icon = "mdi:history"
+
+    def __init__(self, entry: ConfigEntry, history: Any) -> None:
+        self._history = history
+        self._attr_unique_id = f"{entry.entry_id}_registro"
+        self._attr_device_info = build_device_info(entry)
+        self._unsub: Any = None
+
+    @property
+    def native_value(self) -> int:
+        return len(self._history.entries)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"entries": list(reversed(self._history.entries[-20:]))}
+
+    async def async_added_to_hass(self) -> None:
+        self._unsub = self._history.add_listener(self.async_write_ha_state)
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._unsub:
+            self._unsub()
+            self._unsub = None
