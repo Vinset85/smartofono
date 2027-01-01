@@ -1079,7 +1079,9 @@
       title: Videocitofono
       message: Suonano alla porta. Cercano {{ nome_ricercato }}
       data:
-        image: "{{ state_attr('image.videocitofono_visitatore', 'entity_picture') }}"
+        # Senza query (?token=, ?v=): con "?" codificato in %3F HA risponde 404.
+        # L'app si autentica da sola.
+        image: /api/image_proxy/image.videocitofono_visitatore
         url: '{{ nav_path }}'
         clickAction: '{{ nav_path }}'
         tag: videocitofono_chiamata

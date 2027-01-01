@@ -350,6 +350,8 @@ def test_notifica_con_la_foto_non_risuona():
     voci = {b[:13]: b for b in AUTO.split("- id: '")}
     seconda = voci["1761000000021"].split("wait_for_trigger", 1)[1]
     assert "image.videocitofono_visitatore" in seconda
+    # niente query nell'URL della foto: l'iPhone riceverebbe 404
+    assert "image: /api/image_proxy/image.videocitofono_visitatore\n" in seconda
     assert "state: chiamata_in_corso" in seconda  # non se hanno gia' risposto
     assert "alert_once: true" in seconda and "sound: none" in seconda
     assert "tag: videocitofono_chiamata" in seconda
