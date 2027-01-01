@@ -1079,7 +1079,10 @@
       title: Videocitofono
       message: Suonano alla porta. Cercano {{ nome_ricercato }}
       data:
-        image: "/api/image_proxy/image.videocitofono_visitatore?v={{ now().timestamp() | int }}"
+        image: "{{ state_attr('image.videocitofono_visitatore', 'entity_picture') }}&v={{ now().timestamp() | int }}"
+        attachment:
+          url: "{{ state_attr('image.videocitofono_visitatore', 'entity_picture') }}&v={{ now().timestamp() | int }}"
+          content-type: jpeg
         url: '{{ nav_path }}'
         clickAction: '{{ nav_path }}'
         tag: videocitofono_chiamata
