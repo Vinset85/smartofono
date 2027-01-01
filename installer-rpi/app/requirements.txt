@@ -1,7 +1,7 @@
 # Core app (venv con --system-site-packages per picamera2/opencv apt)
 # numpy: DEVE restare 1.x (simplejpeg/picamera2 apt su Bookworm)
 numpy>=1.24.2,<1.27
-kivy==2.3.1
+kivy==2.3.2
 PyYAML>=6.0.3,<7
 paho-mqtt>=2.1.0,<3.0
 requests>=2.32.0,<3

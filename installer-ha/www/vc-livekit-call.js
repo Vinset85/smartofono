@@ -130,9 +130,9 @@
 
   // SDK self-hosted in /config/www/ (HA /local/): niente dipendenza da
   // internet/CDN per far partire le videochiamate (critico per un
-  // citofono). Aggiornato a livekit-client 2.23.0 (nessun breaking change)
+  // citofono). Aggiornato a livekit-client 2.26.3 (nessun breaking change
   // dal 2.5.10, solo fix riconnessione/ICE/memory-leak Room).
-  const SDK_URL = '/local/livekit-client-2.23.0.umd.min.js';
+  const SDK_URL = '/local/livekit-client-2.26.3.umd.min.js';
 
   let sdkLoadPromise = null;
   function loadSdk() {
