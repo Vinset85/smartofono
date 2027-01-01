@@ -317,6 +317,7 @@
       // ma non si sono connessi al WebRTC). Quando lo stato chiamata passa
       // a 'risposto*' e NON e' questo dispositivo ad aver risposto, esci.
       try { this._checkAnsweredViaState(hass); } catch (_) {}
+      try { this._aggiornaAnteprima(hass); } catch (_) {}
     }
 
     _checkAnsweredViaState(hass) {
@@ -882,6 +883,14 @@
     object-fit: contain;
     background: #000;
   }
+  .remote-preview {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: contain;
+    background: #000;
+    pointer-events: none;
+    z-index: 1;
+  }
   .remote-placeholder {
     color: #ccc; font-size: 1.1rem; text-align: center;
     padding: 2rem;
@@ -1058,6 +1067,7 @@
 </style>
 <div class="wrap">
   <div class="remote" id="remote">
+    <img class="remote-preview" id="remote-preview" alt="" style="display:none">
     <div class="remote-placeholder" id="remote-placeholder">In attesa del visitatore…</div>
   </div>
   <div class="self" id="self">
@@ -1274,9 +1284,39 @@
           else setTimeout(prova, 300);
         });
       };
-      el.addEventListener('playing', () => this._fermaDisegno());
+      el.addEventListener('playing', () => {
+        this._fermaDisegno();
+        this._nascondiAnteprima();
+      });
       el.addEventListener('pause', () => setTimeout(prova, 300));
       prova();
+    }
+
+    _aggiornaAnteprima(hass) {
+      if (this._videoPlaying || !this._renderRoot || !hass || !hass.states) return;
+      const st = hass.states['image.videocitofono_visitatore'];
+      const pic = st && st.attributes && st.attributes.entity_picture;
+      if (!pic) return;
+      const key = pic + '|' + (st.last_changed || st.state || '');
+      if (this._previewKey === key) return;
+      this._previewKey = key;
+      const img = this._renderRoot.getElementById('remote-preview');
+      if (!img) return;
+      const sep = pic.indexOf('?') >= 0 ? '&' : '?';
+      img.onload = () => {
+        if (this._videoPlaying) return;
+        img.style.display = 'block';
+        const placeholder = this._renderRoot.getElementById('remote-placeholder');
+        if (placeholder) placeholder.style.display = 'none';
+      };
+      img.src = pic + sep + 'v=' + encodeURIComponent(st.last_changed || st.state || '');
+    }
+
+    _nascondiAnteprima() {
+      this._videoPlaying = true;
+      if (!this._renderRoot) return;
+      const img = this._renderRoot.getElementById('remote-preview');
+      if (img) img.style.display = 'none';
     }
 
     _disegna(el, track) {
@@ -1292,6 +1332,7 @@
         worker.onerror = (ev) => this._disegnoFallito(el, ev.message);
         worker.postMessage({ tela: fuori, track: copia }, [fuori, copia]);
         el.after(tela);
+        this._nascondiAnteprima();
         console.info('[vc-livekit-call] video bloccato dal telefono: disegno i fotogrammi');
       } catch (e) {
         this._disegnoFallito(el, e);
@@ -1437,6 +1478,6 @@
     });
   }
 
-  const VC_BUILD = '2026-12-26.video-subito';
+  const VC_BUILD = '2027-01-01.anteprima-video';
   console.log('[vc-livekit-call-v3] custom card registrata, build=' + VC_BUILD);
 })();
