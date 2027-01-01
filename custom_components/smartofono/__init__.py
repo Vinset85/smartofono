@@ -25,6 +25,8 @@ from .const import (
     STATIC_URL_PREFIX,
 )
 
+from .notifications import SmartofonoNotifier
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -99,6 +101,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, "riavvia", _handle_riavvia)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
+    notifier = SmartofonoNotifier(hass, entry, async_publish_cmd)
+    await notifier.async_start()
+    hass.data[DOMAIN][f"{entry.entry_id}_notifier"] = notifier
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -109,6 +114,9 @@ async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Scarica le piattaforme dell'integrazione."""
+    notifier = hass.data.get(DOMAIN, {}).pop(f"{entry.entry_id}_notifier", None)
+    if notifier:
+        await notifier.async_stop()
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)

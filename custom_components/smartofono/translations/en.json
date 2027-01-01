@@ -8,7 +8,9 @@
           "host": "Raspberry Pi IP address",
           "mqtt_prefix": "MQTT topic prefix",
           "cmd_secret": "MQTT command secret (optional)",
-          "token_url": "LiveKit Token Issuer URL"
+          "token_url": "LiveKit Token Issuer URL",
+          "notify_service": "Notification service (e.g. notify.videocitofono)",
+          "notifications_enabled": "Enable built-in push notifications (disable YAML automation first)"
         }
       },
       "zeroconf_confirm": {
@@ -28,7 +30,9 @@
           "host": "Raspberry Pi IP address",
           "mqtt_prefix": "MQTT topic prefix",
           "cmd_secret": "MQTT command secret (optional)",
-          "token_url": "LiveKit Token Issuer URL"
+          "token_url": "LiveKit Token Issuer URL",
+          "notify_service": "Notification service (e.g. notify.videocitofono)",
+          "notifications_enabled": "Enable built-in push notifications (disable YAML automation first)"
         }
       }
     }

@@ -33,6 +33,14 @@ def test_moduli_python_compilano():
         py_compile.compile(str(p), doraise=True)
 
 
+def test_notifiche_senza_query_su_image_proxy():
+    src = (COMP / "notifications.py").read_text()
+    assert '"/api/image_proxy/image.smartofono_visitatore"' in src
+    assert "image.smartofono_visitatore?" not in src
+    assert '"VC_APRI_PORTA"' in src
+    assert '"clear_notification"' in src
+
+
 def test_card_frontend_incluse():
     www = COMP / "www"
     assert (www / "vc-livekit-call.js").is_file()

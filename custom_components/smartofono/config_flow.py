@@ -12,9 +12,12 @@ from .const import (
     CONF_CMD_SECRET,
     CONF_HOST,
     CONF_MQTT_PREFIX,
+    CONF_NOTIFICATIONS_ENABLED,
+    CONF_NOTIFY_SERVICE,
     CONF_TOKEN_URL,
     DEFAULT_HOST,
     DEFAULT_MQTT_PREFIX,
+    DEFAULT_NOTIFY_SERVICE,
     DEFAULT_TOKEN_URL,
     DOMAIN,
 )
@@ -32,6 +35,14 @@ def _schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
             vol.Optional(
                 CONF_TOKEN_URL, default=d.get(CONF_TOKEN_URL, DEFAULT_TOKEN_URL)
             ): str,
+            vol.Optional(
+                CONF_NOTIFY_SERVICE,
+                default=d.get(CONF_NOTIFY_SERVICE, DEFAULT_NOTIFY_SERVICE),
+            ): str,
+            vol.Optional(
+                CONF_NOTIFICATIONS_ENABLED,
+                default=d.get(CONF_NOTIFICATIONS_ENABLED, False),
+            ): bool,
         }
     )
 
