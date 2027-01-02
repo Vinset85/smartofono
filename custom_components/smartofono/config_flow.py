@@ -124,17 +124,22 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     break
                 ha_token = ""
                 try:
-                    from homeassistant.auth import auth_manager_from_config
+                    from datetime import timedelta
+                    from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
 
-                    mgr = auth_manager_from_config(self.hass)
-                    user = await mgr.async_get_active_user()
-                    if user is not None:
-                        rt = await mgr.async_create_access_token(
-                            user,
-                            f"{ha_ip}-smartofono-pairing",
-                            "Smartofono Pi (Raspberry)",
+                    users = await self.hass.auth.async_get_users()
+                    owner = next(
+                        (u for u in users if u.is_owner and u.is_active and not u.system_generated),
+                        None,
+                    )
+                    if owner is not None:
+                        rt = await self.hass.auth.async_create_refresh_token(
+                            owner,
+                            client_name="Smartofono Pi (Raspberry)",
+                            token_type=TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
+                            access_token_expiration=timedelta(days=3650),
                         )
-                        ha_token = str(getattr(rt, "access_token", "") or "")
+                        ha_token = str(self.hass.auth.async_create_access_token(rt) or "")
                 except Exception:
                     ha_token = ""
                 ok, err = await self.hass.async_add_executor_job(

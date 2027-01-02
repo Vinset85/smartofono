@@ -113,6 +113,65 @@ def test_plug_and_play_e2e_emulato():
             srv.server_close()
 
 
+def test_addon_run_sh_genera_e_condivide_segreti():
+    """Verifica la logica di generazione/condivisione segreti di smartofono_livekit/run.sh."""
+    import subprocess
+
+    with tempfile.TemporaryDirectory(prefix="smartofono-addon-") as tmp:
+        tmp_path = Path(tmp)
+        data_dir = tmp_path / "data"
+        ha_dir = tmp_path / "homeassistant"
+        data_dir.mkdir()
+        ha_dir.mkdir()
+        (data_dir / "options.json").write_text(
+            json.dumps({"domain": "casa.example.org"}), encoding="utf-8"
+        )
+        # Esegue la parte di generazione + condivisione segreti di run.sh in sandbox
+        run_src = (ROOT / "smartofono_livekit" / "run.sh").read_text(encoding="utf-8")
+        head = run_src.split("# Render config runtime", 1)[0]
+        head = (
+            head.replace('"/data/options.json"', f'"{data_dir}/options.json"')
+            .replace('"/data/generated_secrets.env"', f'"{data_dir}/generated_secrets.env"')
+            .replace('"/homeassistant/www/videocitofono"', f'"{ha_dir}/www/videocitofono"')
+            .replace('"/homeassistant/.smartofono_livekit.json"', f'"{ha_dir}/.smartofono_livekit.json"')
+            .replace("rm -rf /out\nln -s", "true # skip /out\ntrue #")
+        )
+        script = tmp_path / "run_head.sh"
+        script.write_text(head, encoding="utf-8")
+        subprocess.run(["bash", str(script)], check=True)
+        secret_1 = ha_pairing.read_livekit_token_secret(str(ha_dir))
+        assert len(secret_1) == 64
+        # Secondo avvio: il segreto deve restare identico (idempotente)
+        subprocess.run(["bash", str(script)], check=True)
+        secret_2 = ha_pairing.read_livekit_token_secret(str(ha_dir))
+        assert secret_1 == secret_2
+
+
+def test_config_flow_usa_api_reale_ha_auth():
+    """Verifica che config_flow.py usi hass.auth.async_get_users e TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN."""
+    src = (ROOT / "custom_components" / "smartofono" / "config_flow.py").read_text(encoding="utf-8")
+    assert "auth_manager_from_config" not in src
+    assert "async_get_active_user" not in src
+    assert "self.hass.auth.async_get_users()" in src
+    assert "TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN" in src
+    assert "async_create_refresh_token" in src
+    assert "async_create_access_token" in src
+
+
+def test_script_plug_and_play_sintassi_bash():
+    import subprocess
+
+    for rel in (
+        "smartofono_livekit/run.sh",
+        "installer-rpi/scripts/ota_update.sh",
+        "installer-rpi/scripts/first-boot.sh",
+    ):
+        subprocess.run(["bash", "-n", str(ROOT / rel)], check=True)
+
+
 if __name__ == "__main__":
+    test_addon_run_sh_genera_e_condivide_segreti()
+    test_config_flow_usa_api_reale_ha_auth()
+    test_script_plug_and_play_sintassi_bash()
     test_plug_and_play_e2e_emulato()
-    print("E2E plug & play emulato: OK")
+    print("Suite E2E Plug & Play emulata: 4/4 OK")
