@@ -78,7 +78,7 @@ def main() -> int:
               "mancanti)", file=sys.stderr)
         return 1
 
-    frasi: set[str] = set()
+    frasi: set[str] = {"Porta aperta"}
     for nome, genere in persone():
         for (_slot, g), templates in _TEMPLATES.items():
             if g and g != genere:

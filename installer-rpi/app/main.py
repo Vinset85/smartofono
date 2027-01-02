@@ -1473,7 +1473,13 @@ class VideocitofonoApp(App):
         # voce piu' in arrivo. Idempotente.
         try:
             if stato == "porta_aperta":
-                self._last_door_unlock_ts = time.monotonic()
+                now_mono = time.monotonic()
+                prev_ts = getattr(self, "_last_door_unlock_ts", 0.0)
+                self._last_door_unlock_ts = now_mono
+                if now_mono - prev_ts > 3.0:
+                    tts = getattr(self.ctx, "tts", None)
+                    if tts is not None:
+                        tts.speak("Porta aperta")
             if stato in ("annullata", "porta_aperta", "terminata"):
                 if getattr(self, "webrtc_audio", None) and self.webrtc_audio.active:
                     self.webrtc_audio.stop()
