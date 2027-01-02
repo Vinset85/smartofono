@@ -56,7 +56,7 @@ class SmartofonoPortaBinarySensor(BinarySensorEntity):
             self.async_write_ha_state()
 
         self._unsub = await mqtt.async_subscribe(
-            self.hass, f"{self._prefix}/porta", _msg, qos=0
+            self.hass, f"{self._prefix}/porta/stato", _msg, qos=0
         )
 
     async def async_will_remove_from_hass(self) -> None:

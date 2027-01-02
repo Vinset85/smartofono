@@ -64,23 +64,21 @@ class SmartofonoNotifier:
             if stato == "chiamata_in_corso":
                 self._in_corso = True
                 self._caller = camp.replace("_", " ").title() if camp else "qualcuno"
-                self._hass.async_create_task(self._send_call(with_photo=False))
+                self._schedule(self._send_call(with_photo=False))
             elif stato.startswith("risposto") or stato in ("terminata", "annullata", "idle"):
                 if self._in_corso:
                     self._in_corso = False
-                    self._hass.async_create_task(self._clear_call())
+                    self._schedule(self._clear_call())
 
         @callback
         def _on_foto(_msg: mqtt.ReceiveMessage) -> None:
             if self._in_corso:
-                self._hass.async_create_task(self._send_call(with_photo=True))
+                self._schedule(self._send_call(with_photo=True))
 
         @callback
         def _on_action(event: Event) -> None:
             if event.data.get("action") == "VC_APRI_PORTA":
-                self._hass.async_create_task(
-                    self._publish_cmd(self._hass, self._entry, "apri_porta")
-                )
+                self._schedule(self._publish_cmd(self._hass, self._entry, "apri_porta"))
 
         self._unsubs.append(
             await mqtt.async_subscribe(self._hass, f"{self._prefix}/chiamata", _on_chiamata, qos=0)
@@ -94,6 +92,12 @@ class SmartofonoNotifier:
             self._hass.bus.async_listen("mobile_app_notification_action", _on_action)
         )
         _LOGGER.info("Smartofono: notifiche integrate attive su %s", self._notify_service)
+
+    def _schedule(self, coro: Any) -> None:
+        """Crea il task sull'event loop (le callback MQTT possono girare fuori)."""
+        self._hass.loop.call_soon_threadsafe(
+            lambda: self._hass.async_create_task(coro)
+        )
 
     async def async_stop(self) -> None:
         for unsub in self._unsubs:

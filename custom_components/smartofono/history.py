@@ -55,25 +55,9 @@ class SmartofonoHistory:
         if isinstance(loaded, list):
             self.entries = loaded[-MAX_ENTRIES:]
 
-        @callback
-        def _on_event(kind: str, payload: str) -> None:
-            raw = (payload or "").strip()
-            detail: Any = raw
-            if raw.startswith("{"):
-                try:
-                    detail = json.loads(raw)
-                except ValueError:
-                    pass
-            item = {
-                "ts": datetime.now(timezone.utc).isoformat(),
-                "tipo": kind,
-                "dettaglio": detail,
-            }
-            self.entries.append(item)
-            if len(self.entries) > MAX_ENTRIES:
-                self.entries = self.entries[-MAX_ENTRIES:]
-            self._notify()
-            self._hass.async_create_task(self._store.async_save(self.entries))
+        def _schedule_record(kind: str, payload: str) -> None:
+            # HA segnala le callback MQTT fuori dall'event loop: salta sempre                                sul loop prima di scrivere stato e salvare.
+            self._hass.loop.call_soon_threadsafe(self._record, kind, payload)
 
         for topic_suffix, kind in (
             ("chiamata", "chiamata"),
@@ -83,7 +67,7 @@ class SmartofonoHistory:
             @callback
             def _make_cb(k: str):
                 def _cb(msg: mqtt.ReceiveMessage) -> None:
-                    _on_event(k, msg.payload)
+                    _schedule_record(k, msg.payload)
                 return _cb
 
             self._unsubs.append(
@@ -93,6 +77,27 @@ class SmartofonoHistory:
             )
         self._notify()
         _LOGGER.info("Smartofono: registro eventi avviato (%d voci)", len(self.entries))
+
+    def _record(self, kind: str, payload: str) -> None:
+        """Registra un evento (solo event loop: qui async_create_task e' sicuro)."""
+        raw = (payload or "").strip()
+        detail: Any = raw
+        if raw.startswith("{"):
+            try:
+                detail = json.loads(raw)
+            except ValueError:
+                pass
+        self.entries.append(
+            {
+                "ts": datetime.now(timezone.utc).isoformat(),
+                "tipo": kind,
+                "dettaglio": detail,
+            }
+        )
+        if len(self.entries) > MAX_ENTRIES:
+            self.entries = self.entries[-MAX_ENTRIES:]
+        self._notify()
+        self._hass.async_create_task(self._store.async_save(self.entries))
 
     async def async_clear(self) -> None:
         self.entries = []
