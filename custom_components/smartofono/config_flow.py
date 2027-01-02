@@ -86,21 +86,42 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         host = self._discovered_host or DEFAULT_HOST
         errors: dict[str, str] = {}
+        from .pairing import claim_panel_sync, detect_ha_lan_ip, generate_cmd_secret
+
+        ha_ip = detect_ha_lan_ip(host) or "homeassistant.local"
+        auto_token_url = f"http://{ha_ip}:8081/token"
+        auto_ws_url = f"ws://{ha_ip}:7880"
+
         if user_input is not None:
             pairing_code = str(user_input.get("pairing_code", "")).strip()
             cmd_secret = str(user_input.get(CONF_CMD_SECRET, "")).strip()
+            token_secret = str(user_input.get("token_secret", "")).strip()
             if pairing_code:
-                from .pairing import claim_panel_sync, generate_cmd_secret
-
                 if not cmd_secret:
                     cmd_secret = generate_cmd_secret()
+                mqtt_host, mqtt_port, mqtt_user, mqtt_password = ha_ip, 1883, "", ""
+                for ent in self.hass.config_entries.async_entries("mqtt"):
+                    d = ent.data or {}
+                    b = str(d.get("broker", "")).strip()
+                    if b and b not in ("localhost", "127.0.0.1", "core-mosquitto"):
+                        mqtt_host = b
+                    mqtt_port = int(d.get("port", 1883) or 1883)
+                    mqtt_user = str(d.get("username", "") or "")
+                    mqtt_password = str(d.get("password", "") or "")
+                    break
                 ok, err = await self.hass.async_add_executor_job(
                     lambda: claim_panel_sync(
                         host,
                         pairing_code,
                         cmd_secret=cmd_secret,
                         mqtt_prefix=DEFAULT_MQTT_PREFIX,
-                        token_url=DEFAULT_TOKEN_URL,
+                        token_url=auto_token_url,
+                        ws_url=auto_ws_url,
+                        token_secret=token_secret,
+                        mqtt_host=mqtt_host,
+                        mqtt_port=mqtt_port,
+                        mqtt_user=mqtt_user,
+                        mqtt_password=mqtt_password,
                     )
                 )
                 if not ok:
@@ -112,7 +133,7 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_HOST: host,
                         CONF_MQTT_PREFIX: DEFAULT_MQTT_PREFIX,
                         CONF_CMD_SECRET: cmd_secret,
-                        CONF_TOKEN_URL: DEFAULT_TOKEN_URL,
+                        CONF_TOKEN_URL: auto_token_url,
                     },
                 )
         return self.async_show_form(
@@ -120,6 +141,7 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Optional("pairing_code", default=""): str,
+                    vol.Optional("token_secret", default=""): str,
                     vol.Optional(CONF_CMD_SECRET, default=""): str,
                 }
             ),

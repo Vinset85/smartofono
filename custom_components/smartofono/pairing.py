@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import socket
 import urllib.error
 import urllib.request
 from typing import Any
@@ -19,6 +20,21 @@ def generate_cmd_secret() -> str:
     return secrets.token_hex(32)
 
 
+def detect_ha_lan_ip(target_host: str = "1.1.1.1") -> str:
+    """Rileva l'IP LAN dell'host Home Assistant senza inviare pacchetti."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect((target_host, 80))
+        ip = sock.getsockname()[0]
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    return ""
+
+
 def claim_panel_sync(
     host: str,
     code: str,
@@ -26,7 +42,9 @@ def claim_panel_sync(
     cmd_secret: str,
     mqtt_prefix: str = "videocitofono",
     token_url: str = "",
+    ws_url: str = "",
     token_secret: str = "",
+    ha_base_url: str = "",
     mqtt_host: str = "",
     mqtt_port: int | None = None,
     mqtt_user: str = "",
@@ -43,8 +61,12 @@ def claim_panel_sync(
     }
     if token_url:
         payload["token_url"] = token_url
+    if ws_url:
+        payload["ws_url"] = ws_url
     if token_secret:
         payload["token_secret"] = token_secret
+    if ha_base_url:
+        payload["ha_base_url"] = ha_base_url
     if mqtt_host:
         payload["mqtt_host"] = mqtt_host
     if mqtt_port:

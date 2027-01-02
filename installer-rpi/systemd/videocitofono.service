@@ -35,15 +35,10 @@ Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=WAYLAND_DISPLAY=wayland-0
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=/home/vinset/.Xauthority
-# LiveKit client config (modules/livekit_client.py).
-# - VC_LK_TOKEN_URL: endpoint token issuer. LAN diretta al miniPC HA per
-#   evitare hop TLS inutile (cert mismatch su IP nudo).
-# - VC_LK_WS_URL: signaling LiveKit, idem LAN.
-# - VC_LK_PUBLISH: 1 = il Pi pubblica camera+mic in LiveKit (Step C
-#   completato). Richiede go2rtc-pi disabilitato (sensore picamera2
-#   esclusivo). Override possibile via systemd drop-in.
-Environment=VC_LK_TOKEN_URL=http://192.168.1.160:8081/token
-Environment=VC_LK_WS_URL=ws://192.168.1.160:7880
+# LiveKit client config (modules/livekit_client.py):
+# - token_url, ws_url e token_secret vengono letti da config.override.yaml
+#   (popolato automaticamente dal pairing zero-touch).
+# - VC_LK_PUBLISH: 1 = il Pi pubblica camera+mic in LiveKit.
 Environment=VC_LK_PUBLISH=1
 # Kivy non deve partire prima di labwc: altrimenti DRM/GBM fail e LightDM
 # mostra il login (labwc-pi exit 1).

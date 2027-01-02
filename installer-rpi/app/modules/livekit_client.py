@@ -62,10 +62,30 @@ LOG = logging.getLogger(__name__)
 #   - token issuer:   http://192.168.1.160:8081/token   (LAN, no TLS)
 #   - LiveKit ws:     ws://192.168.1.160:7880          (LAN, no TLS)
 #
-# Override possibile via env var per testing/staging.
-TOKEN_URL = os.environ.get("VC_LK_TOKEN_URL", "http://192.168.1.160:8081/token")
-TOKEN_ISSUER_SECRET = os.environ.get("VC_LK_TOKEN_SECRET", "").strip()
-LIVEKIT_WS = os.environ.get("VC_LK_WS_URL", "ws://192.168.1.160:7880")
+# Endpoint LiveKit: letti da config.yaml / config.override.yaml (sezione `livekit`)
+# con fallback su variabili d'ambiente VC_LK_* (per staging o systemd drop-in).
+def _load_livekit_cfg() -> dict:
+    try:
+        from modules.config import load_config
+        cfg = load_config()
+        return dict(cfg.get("livekit") or {}) if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
+
+
+_LK_CFG = _load_livekit_cfg()
+TOKEN_URL = (
+    str(_LK_CFG.get("token_url") or "").strip()
+    or os.environ.get("VC_LK_TOKEN_URL", "http://192.168.1.160:8081/token")
+)
+TOKEN_ISSUER_SECRET = (
+    str(_LK_CFG.get("token_secret") or "").strip()
+    or os.environ.get("VC_LK_TOKEN_SECRET", "").strip()
+)
+LIVEKIT_WS = (
+    str(_LK_CFG.get("ws_url") or "").strip()
+    or os.environ.get("VC_LK_WS_URL", "ws://192.168.1.160:7880")
+)
 
 
 def _token_headers() -> dict:

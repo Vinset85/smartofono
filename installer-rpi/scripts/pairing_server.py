@@ -177,6 +177,7 @@ class PairingState:
         lk_cfg = dict(current.get("livekit") or {})
         for src, dst in (
             ("token_url", "token_url"),
+            ("ws_url", "ws_url"),
             ("token_secret", "token_secret"),
         ):
             val = payload.get(src)
@@ -184,6 +185,12 @@ class PairingState:
                 lk_cfg[dst] = val
         if lk_cfg:
             current["livekit"] = lk_cfg
+
+        ha_base = str(payload.get("ha_base_url", "")).strip()
+        if ha_base:
+            ha_cfg = dict(current.get("home_assistant") or {})
+            ha_cfg["base_url"] = ha_base
+            current["home_assistant"] = ha_cfg
 
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(

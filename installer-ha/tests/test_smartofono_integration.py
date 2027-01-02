@@ -147,6 +147,7 @@ def test_pairing_server_e_client_end_to_end():
                 mqtt_host="192.168.1.160",
                 mqtt_prefix="videocitofono",
                 token_url="http://192.168.1.160:8081/token",
+                ws_url="ws://192.168.1.160:7880",
                 token_secret="tok123",
                 port=port,
             )
@@ -155,6 +156,7 @@ def test_pairing_server_e_client_end_to_end():
             assert saved["mqtt"]["broker"] == "192.168.1.160"
             assert saved["mqtt"]["cmd_secret"] == secret
             assert saved["livekit"]["token_secret"] == "tok123"
+            assert saved["livekit"]["ws_url"] == "ws://192.168.1.160:7880"
             assert not code_file.exists()
             mode = stat.S_IMODE(cfg_file.stat().st_mode)
             assert mode == 0o600
@@ -179,6 +181,10 @@ def test_ota_script_e_servizi():
     assert "config/config.override.yaml" in ota_src
     unit = REPO / "installer-rpi" / "systemd" / "smartofono-pairing.service"
     assert unit.is_file()
+    fb = REPO / "installer-rpi" / "scripts" / "first-boot.sh"
+    assert fb.is_file()
+    vc_svc = (REPO / "installer-rpi" / "systemd" / "videocitofono.service").read_text()
+    assert "192.168.1.160" not in vc_svc
     svc = (COMP / "services.yaml").read_text()
     assert "aggiorna_pannello:" in svc
     assert "abbina_pannello:" in svc

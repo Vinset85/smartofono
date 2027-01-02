@@ -516,6 +516,8 @@ class VideocitofonoApp(App):
 
         # ---- Health reporter (avviato a fine build dopo che self.sm esiste) ----
         self.health = None
+        self._pairing_banner = None
+        Clock.schedule_interval(self._refresh_pairing_banner, 3.0)
 
         # Brightness + Motion
         ui = self.cfg.get("ui", {})
@@ -1633,6 +1635,50 @@ class VideocitofonoApp(App):
                 self.webrtc_audio.stop()
         except Exception as e:
             LOG.error("handle_responder_audio err: %s", e)
+
+    def _refresh_pairing_banner(self, *_args):
+        """Mostra il codice di pairing a 6 cifre a schermo finché presente."""
+        code_path = os.environ.get(
+            "SMARTOFONO_PAIRING_CODE_FILE", "/tmp/smartofono-pairing-code"
+        )
+        code = ""
+        if os.path.isfile(code_path):
+            try:
+                code = open(code_path, encoding="utf-8").read().strip()
+            except OSError:
+                code = ""
+        if len(code) == 6 and code.isdigit():
+            text = f"ABBINAMENTO HOME ASSISTANT — CODICE: {code}"
+            if self._pairing_banner is None:
+                from kivy.uix.label import Label
+                from kivy.graphics import Color, Rectangle
+
+                lbl = Label(
+                    text=text,
+                    font_size="28sp",
+                    bold=True,
+                    color=(1, 1, 1, 1),
+                    size_hint=(1, None),
+                    height=88,
+                    pos_hint={"top": 1},
+                )
+                with lbl.canvas.before:
+                    Color(0.08, 0.38, 0.78, 0.94)
+                    rect = Rectangle(pos=lbl.pos, size=lbl.size)
+                lbl.bind(
+                    pos=lambda inst, val: setattr(rect, "pos", val),
+                    size=lambda inst, val: setattr(rect, "size", val),
+                )
+                Window.add_widget(lbl)
+                self._pairing_banner = lbl
+            elif self._pairing_banner.text != text:
+                self._pairing_banner.text = text
+        elif self._pairing_banner is not None:
+            try:
+                Window.remove_widget(self._pairing_banner)
+            except Exception:
+                pass
+            self._pairing_banner = None
 
     def _handle_cmd(self, payload: dict) -> None:
         """Gestisce comandi remoti via MQTT 'videocitofono/cmd'.

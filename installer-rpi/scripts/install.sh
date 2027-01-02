@@ -248,18 +248,12 @@ cat <<EOF
 ============================================================
  Installazione completata.
 
- Prossimi passi:
-   1. Modifica config:   $APP_ROOT/app/config/config.yaml
-   2. Test manuale:      $APP_ROOT/venv/bin/python3 $APP_ROOT/app/main.py
-   3. Avvia service:     sudo systemctl start videocitofono.service
-   4. Log:               journalctl -u videocitofono -f
+ Prossimo passo (pairing zero-touch):
+   1. Avvia i servizi:
+        sudo systemctl start smartofono-pairing.service videocitofono.service
+   2. Apri Home Assistant -> "Nuovo dispositivo rilevato: Smartofono"
+      e inserisci il codice a 6 cifre mostrato a schermo.
 
- Variabili LiveKit (editabili in /etc/systemd/system/videocitofono.service):
-   VC_LK_TOKEN_URL  -> token issuer (default http://192.168.1.160:8081/token)
-   VC_LK_WS_URL     -> signaling   (default ws://192.168.1.160:7880)
-   VC_LK_PUBLISH    -> 1: il Pi pubblica camera e microfono (serve per la chiamata)
-
- Pacchetto Python required (gia' in app/requirements.txt):
-   livekit-rtc>=1.1.0
+ Log: journalctl -u videocitofono -u smartofono-pairing -f
 ============================================================
 EOF
