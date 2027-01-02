@@ -149,12 +149,14 @@ def test_pairing_server_e_client_end_to_end():
                 token_url="http://192.168.1.160:8081/token",
                 ws_url="ws://192.168.1.160:7880",
                 token_secret="tok123",
+                ha_token="hatok123",
                 port=port,
             )
             assert ok and err == "ok"
             saved = ps._load_mapping(cfg_file)
             assert saved["mqtt"]["broker"] == "192.168.1.160"
             assert saved["mqtt"]["cmd_secret"] == secret
+            assert saved["home_assistant"]["token"] == "hatok123"
             assert saved["livekit"]["token_secret"] == "tok123"
             assert saved["livekit"]["ws_url"] == "ws://192.168.1.160:7880"
             assert not code_file.exists()

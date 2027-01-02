@@ -109,6 +109,21 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     mqtt_user = str(d.get("username", "") or "")
                     mqtt_password = str(d.get("password", "") or "")
                     break
+                ha_token = ""
+                try:
+                    from homeassistant.auth import auth_manager_from_config
+
+                    mgr = auth_manager_from_config(self.hass)
+                    user = await mgr.async_get_active_user()
+                    if user is not None:
+                        rt = await mgr.async_create_access_token(
+                            user,
+                            f"{ha_ip}-smartofono-pairing",
+                            "Smartofono Pi (Raspberry)",
+                        )
+                        ha_token = str(getattr(rt, "access_token", "") or "")
+                except Exception:
+                    ha_token = ""
                 ok, err = await self.hass.async_add_executor_job(
                     lambda: claim_panel_sync(
                         host,
@@ -118,6 +133,7 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         token_url=auto_token_url,
                         ws_url=auto_ws_url,
                         token_secret=token_secret,
+                        ha_token=ha_token,
                         mqtt_host=mqtt_host,
                         mqtt_port=mqtt_port,
                         mqtt_user=mqtt_user,

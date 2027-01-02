@@ -186,10 +186,16 @@ class PairingState:
         if lk_cfg:
             current["livekit"] = lk_cfg
 
+        ha_updates = {}
         ha_base = str(payload.get("ha_base_url", "")).strip()
         if ha_base:
+            ha_updates["base_url"] = ha_base
+        ha_token = str(payload.get("ha_token", "")).strip()
+        if ha_token:
+            ha_updates["token"] = ha_token
+        if ha_updates:
             ha_cfg = dict(current.get("home_assistant") or {})
-            ha_cfg["base_url"] = ha_base
+            ha_cfg.update(ha_updates)
             current["home_assistant"] = ha_cfg
 
         self.config_path.parent.mkdir(parents=True, exist_ok=True)

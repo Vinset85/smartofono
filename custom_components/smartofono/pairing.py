@@ -45,6 +45,7 @@ def claim_panel_sync(
     ws_url: str = "",
     token_secret: str = "",
     ha_base_url: str = "",
+    ha_token: str = "",
     mqtt_host: str = "",
     mqtt_port: int | None = None,
     mqtt_user: str = "",
@@ -67,6 +68,8 @@ def claim_panel_sync(
         payload["token_secret"] = token_secret
     if ha_base_url:
         payload["ha_base_url"] = ha_base_url
+    if ha_token:
+        payload["ha_token"] = ha_token
     if mqtt_host:
         payload["mqtt_host"] = mqtt_host
     if mqtt_port:
