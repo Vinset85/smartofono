@@ -177,44 +177,34 @@ def test_home_mostra_anteprime_frigate():
     assert all((c.get("grid_options") or {}).get("columns") == 12 for c in cams)
 
 
-def test_vista_citofono_schermo_compatta():
+def test_vista_citofono_struttura_attuale():
     lov = json.loads((ROOT / "lovelace" / "lovelace.lovelace.fixed").read_text())
     views = ((lov.get("data") or {}).get("config") or {}).get("views") or []
-    schermo = next((v for v in views if v.get("path") == "vc-schermo"), None)
+    paths = {v.get("path") for v in views}
+    assert paths == {
+        "home",
+        "vc-minimal",
+        "vcm-utenti",
+        "vcp-registro",
+        "vcm-sicurezza",
+        "vcm-aspetto",
+        "vcm-sistema",
+        "conversazione",
+    }
     originale = next((v for v in views if v.get("path") == "vc-minimal"), None)
     assert originale is not None
-    assert schermo is not None
-    assert schermo.get("title") == "Citofono schermo"
-    assert schermo.get("theme") == "Videocitofono Minimal Schermo"
-    blob = json.dumps(schermo)
-    assert "162px" not in blob
-    assert "custom:vc-livekit-preview" in blob
-    sb = json.dumps(schermo.get("sidebar") or {})
-    assert "custom:vc-registro-card" not in sb
-    tema = (ROOT / "themes" / "vc-minimal-schermo.yaml").read_text()
-    assert "ha-view-sections-row-gap: 8px" in tema
-
-
-def test_vista_atrio_premium():
-    lov = json.loads((ROOT / "lovelace" / "lovelace.lovelace.fixed").read_text())
-    views = ((lov.get("data") or {}).get("config") or {}).get("views") or []
-    atrio = next((v for v in views if v.get("path") == "vc-atrio"), None)
-    assert atrio is not None
-    assert next((v for v in views if v.get("path") == "vc-schermo"), None)
-    assert next((v for v in views if v.get("path") == "vc-minimal"), None)
-    assert atrio.get("title") == "Atrio"
-    assert atrio.get("theme") == "Videocitofono Atrio"
-    assert atrio.get("max_columns") == 4
-    blob = json.dumps(atrio)
+    assert originale.get("theme") == "Videocitofono Minimal"
+    blob = json.dumps(originale)
     assert "custom:vc-livekit-preview" in blob
     assert "custom:vc-registro-card" in blob
     assert "script.videocitofono_apri_porta" in blob
     assert "script.cancello_ingresso" in blob
     assert "script.cancello_strada" in blob
     assert '"column_span": 3' in blob
-    tema = (ROOT / "themes" / "vc-atrio.yaml").read_text()
-    assert "Videocitofono Atrio:" in tema
-    assert "#d4af55" in tema
+    for rimosso in ("vc-schermo", "vc-atrio", "vc-plancia", "videocitfono"):
+        assert rimosso not in paths
+    assert not (ROOT / "themes" / "vc-atrio.yaml").exists()
+    assert not (ROOT / "themes" / "vc-minimal-schermo.yaml").exists()
 
 
 def test_call_card_usa_icone_mdi():
@@ -246,16 +236,19 @@ def test_android_tv_picture_in_picture():
     assert "go('/lovelace')" in stop
     assert "browser_mod.navigate" not in start
     assert "browser_mod.navigate" not in stop
-    pip = (ROOT / "pyscript" / "tv_pip.py").read_text()
+    pip = (ROOT.parent / "custom_components" / "smartofono" / "tv_pip.py").read_text()
     assert "7979" in pip
-    assert '"/cancel?id=" + POPUP_ID' in pip
+    assert "/cancel?id=" in pip
+    assert "POPUP_ID" in pip
     assert "videocitofono_tv_mac" in pip
     assert "_livekit_token" not in pip
-    assert "videocitofono_tv_pip" in AUTO
-    assert "videocitofono_tv_ui" in AUTO
+    assert "smartofono.tv_pip" in AUTO
+    assert "pyscript.videocitofono_tv_pip" not in AUTO
+    assert "pyscript.videocitofono_tv_action" not in AUTO
+    assert "videocitofono_tv_ui" not in AUTO
     assert "modo: show" in AUTO
     assert "modo: hide" in AUTO
-    assert "/api/webhook/videocitofono_tv_ui" in pip
+    assert "/api/webhook/smartofono_tv_ui" in pip
     assert '"width": 480' in pip
     assert "8091" in pip
     assert "Citofono di casa" in pip
@@ -263,6 +256,8 @@ def test_android_tv_picture_in_picture():
     assert "Apri porta" in pip
     assert "Chiudi" in pip
     assert '"id": "audio"' not in pip
+    assert not (ROOT / "pyscript" / "tv_pip.py").exists()
+    assert not (ROOT / "pyscript" / "modules" / "vc_tv_http.py").exists()
 
 
 def test_quota_video_e_purge_avvio():

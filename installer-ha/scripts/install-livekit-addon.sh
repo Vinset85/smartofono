@@ -16,9 +16,9 @@ LAVORO="$(mktemp -d)"
 trap 'rm -rf "$LAVORO"' EXIT
 
 mkdir -p "$LAVORO/addon/token_issuer" "$LAVORO/addon/templates"
-cp "$ROOT/addons/smartofono_livekit"/{config.yaml,Dockerfile,run.sh} "$LAVORO/addon/"
-cp "$ROOT/livekit/token_issuer"/{issuer.py,requirements.txt} "$LAVORO/addon/token_issuer/"
-cp "$ROOT/livekit"/{livekit.yaml,egress.yaml,Caddyfile} "$LAVORO/addon/templates/"
+cp "$ROOT/../smartofono_livekit"/{config.yaml,Dockerfile,run.sh} "$LAVORO/addon/"
+cp "$ROOT/../smartofono_livekit/token_issuer"/{issuer.py,requirements.txt} "$LAVORO/addon/token_issuer/"
+cp "$ROOT/../smartofono_livekit/templates"/{livekit.yaml,egress.yaml,Caddyfile} "$LAVORO/addon/templates/"
 
 DOMAIN="$(python3 -c '
 import json, pathlib

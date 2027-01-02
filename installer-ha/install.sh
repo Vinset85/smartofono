@@ -36,6 +36,7 @@ done
 # chiamava senza che nessuno l'avesse copiata.
 install -d "${HA_CONFIG}/pyscript/modules"
 for py in "${ROOT}"/pyscript/*.py "${ROOT}"/pyscript/modules/*.py; do
+  [[ -f "${py}" ]] || continue
   rel="${py#"${ROOT}"/}"
   cp "${py}" "${HA_CONFIG}/${rel}"
   echo "    ${rel}"

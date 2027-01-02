@@ -91,7 +91,7 @@
     # Android TV: overlay PiPup sopra il programma in onda. Non passa
     # dalla dashboard Home Assistant. Se la TV e' spenta o PiPup non
     # risponde, la chiamata sui tablet prosegue comunque.
-    - action: pyscript.videocitofono_tv_pip
+    - action: smartofono.tv_pip
       continue_on_error: true
       data:
         modo: show
@@ -241,7 +241,7 @@
   conditions: []
   actions:
   - action: script.videocitofono_stop_ringtone
-  - action: pyscript.videocitofono_tv_pip
+  - action: smartofono.tv_pip
     continue_on_error: true
     data:
       modo: hide
@@ -1116,30 +1116,6 @@
   actions:
   - action: script.videocitofono_apri_porta
   mode: single
-- id: '1761000000034'
-  alias: Videocitofono - Azione dal riquadro Android TV
-  description: >-
-    Pulsanti della pagina aperta da PiPup sulla TV (apri, chiudi, rispondi).
-    Il nonce lo emette pyscript solo a inizio chiamata e scade da solo.
-  triggers:
-  - trigger: webhook
-    webhook_id: videocitofono_tv_ui
-    allowed_methods:
-    - POST
-    local_only: false
-  conditions: []
-  actions:
-  - action: pyscript.videocitofono_tv_action
-    data:
-      nonce: >-
-        {% set body = trigger.json if trigger.json is mapping else {} %}
-        {% set q = trigger.query if trigger.query is mapping else {} %}
-        {{ q.nonce | default(body.nonce) | default('') }}
-      azione: >-
-        {% set body = trigger.json if trigger.json is mapping else {} %}
-        {{ body.azione | default(body.button) | default('') }}
-  mode: queued
-  max: 5
 - id: "1761000000030"
   alias: Videocitofono - Apri cancello da unita esterna
   description: >-

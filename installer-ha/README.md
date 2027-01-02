@@ -57,10 +57,10 @@ installer-ha/
 ├── personale.example.json      nomi e dominio veri al posto dei segnaposto
 ├── packages/                   *.fixed: entità, automazioni e script di HA
 ├── pyscript/                   la logica: registro chiamate, NFC, volti, PIN
-│                               ospiti, audit, voce notturna, icone, TV
+│                               ospiti, audit, voce notturna e icone
 ├── www/                        le card custom, SDK LiveKit, suoneria
 ├── lovelace/                   la dashboard completa, da adattare
-├── themes/                     Minimal, Minimal Schermo e Atrio
+├── themes/                     tema Videocitofono Minimal
 ├── config/                     go2rtc e i default del pannello
 ├── livekit/                    lo stack delle videochiamate (Docker)
 ├── scripts/                    quello che usa deploy.sh, e il deploy di LiveKit
