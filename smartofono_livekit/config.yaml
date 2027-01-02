@@ -1,0 +1,35 @@
+name: Smartofono LiveKit
+slug: smartofono_livekit
+description: Stack videochiamate LiveKit (server, egress, redis, token issuer, Caddy) per Smartofono
+url: https://github.com/Vinset85/smartofono
+version: "1.0.0"
+arch:
+  - amd64
+  - aarch64
+host_network: true
+startup: services
+boot: auto
+init: false
+privileged:
+  - SYS_ADMIN
+map:
+  - ssl:ro
+  - homeassistant_config:rw
+options:
+  domain: ""
+  ha_lan_ip: ""
+  rpi_lan_ip: "smartofono.local"
+  livekit_api_key: "videocitofono"
+  livekit_api_secret: ""
+  token_issuer_secret: ""
+  egress_secret: ""
+  egress_enabled: true
+schema:
+  domain: str
+  ha_lan_ip: str
+  rpi_lan_ip: str
+  livekit_api_key: str
+  livekit_api_secret: password?
+  token_issuer_secret: password?
+  egress_secret: password?
+  egress_enabled: bool

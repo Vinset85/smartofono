@@ -69,6 +69,17 @@ def test_avahi_mdns_allineato_a_zeroconf():
     assert any(z.get("type") == "_smartofono._tcp.local." for z in manifest["zeroconf"])
 
 
+def test_addon_root_e_nessun_ip_cablato():
+    addon = REPO / "smartofono_livekit"
+    assert (addon / "config.yaml").is_file()
+    assert (addon / "Dockerfile").is_file()
+    assert (addon / "run.sh").is_file()
+    assert (addon / "token_issuer" / "issuer.py").is_file()
+    assert (addon / "templates" / "livekit.yaml").is_file()
+    const_src = (COMP / "const.py").read_text()
+    assert "192.168." not in const_src
+
+
 def test_card_frontend_incluse():
     www = COMP / "www"
     assert (www / "vc-livekit-call.js").is_file()
