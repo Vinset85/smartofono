@@ -124,7 +124,7 @@ def test_addon_run_sh_genera_e_condivide_segreti():
         data_dir.mkdir()
         ha_dir.mkdir()
         (data_dir / "options.json").write_text(
-            json.dumps({"domain": "casa.example.org"}), encoding="utf-8"
+            json.dumps({"domain": "casa.example.org", "ha_lan_ip": "127.0.0.1"}), encoding="utf-8"
         )
         # Esegue la parte di generazione + condivisione segreti di run.sh in sandbox
         run_src = (ROOT / "smartofono_livekit" / "run.sh").read_text(encoding="utf-8")
