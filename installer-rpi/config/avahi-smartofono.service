@@ -1,0 +1,11 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">Smartofono (%h)</name>
+  <service>
+    <type>_smartofono._tcp</type>
+    <port>1984</port>
+    <txt-record>app=smartofono</txt-record>
+    <txt-record>mqtt_prefix=videocitofono</txt-record>
+  </service>
+</service-group>

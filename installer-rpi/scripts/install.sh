@@ -205,6 +205,13 @@ if [[ -f "$REPO_ROOT/scripts/setup-mqtt-auth.sh" ]]; then
       "$APP_ROOT/scripts/setup-mqtt-auth.sh"
 fi
 
+echo "--> Annuncio mDNS (_smartofono._tcp) per auto-discovery Home Assistant"
+if [ -d /etc/avahi/services ] && [ -f "$REPO_ROOT/config/avahi-smartofono.service" ]; then
+    sudo install -m 0644 "$REPO_ROOT/config/avahi-smartofono.service" \
+        /etc/avahi/services/smartofono.service
+    sudo systemctl reload avahi-daemon 2>/dev/null || true
+fi
+
 echo "--> Audio: cancellazione d'eco (unita' utente) e microfono per go2rtc"
 install -D -m 0644 "$REPO_ROOT/systemd/videocitofono-mic-volume.service" \
     "/home/$APP_USER/.config/systemd/user/videocitofono-mic-volume.service"

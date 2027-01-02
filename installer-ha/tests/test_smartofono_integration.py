@@ -62,6 +62,13 @@ def test_servizi_accessi_dichiarati():
         assert nome in src and f"{nome}:" in svc
 
 
+def test_avahi_mdns_allineato_a_zeroconf():
+    avahi = (REPO / "installer-rpi" / "config" / "avahi-smartofono.service").read_text()
+    manifest = json.loads((COMP / "manifest.json").read_text())
+    assert "<type>_smartofono._tcp</type>" in avahi
+    assert any(z.get("type") == "_smartofono._tcp.local." for z in manifest["zeroconf"])
+
+
 def test_card_frontend_incluse():
     www = COMP / "www"
     assert (www / "vc-livekit-call.js").is_file()
