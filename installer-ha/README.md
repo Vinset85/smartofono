@@ -7,16 +7,16 @@ LiveKit per le videochiamate.
 ## Prerequisiti
 
 - **Home Assistant OS** (collaudato su HAOS x86_64 su mini PC)
-- addon **Mosquitto broker**, o un broker MQTT esterno raggiungibile
-- integrazione **Pyscript** (da HACS): i file in `pyscript/` non sono
-  decorativi, è lì che sta la logica
-- addon **Advanced SSH & Web Terminal**, per arrivare a `/config`
-- per le videochiamate, lo stack **LiveKit**: vedi [livekit/README.md](livekit/README.md)
+- add-on **Mosquitto broker** (o broker MQTT esterno raggiungibile)
+- certificati TLS in `/ssl/fullchain.pem` e `/ssl/privkey.pem` (es. add-on **Duck DNS** o Let's Encrypt)
+- **port-forward sul router** verso l'IP LAN di HA: TCP `443` (e `80` opzionale), UDP `8100`, TCP `7881`, UDP `3478`, TCP `5349` (dettagli in [livekit/README.md](livekit/README.md))
+- solo per l'installazione **manuale (legacy)**: integrazione **Pyscript** (da HACS) e add-on **Advanced SSH & Web Terminal**
 
 ## Installazione Plug & Play (consigliata)
 
 1. **Add-on LiveKit**: aggiungi `https://github.com/Vinset85/smartofono` in **Impostazioni → Componenti aggiuntivi → Repository** e installa **Smartofono LiveKit** (avvia `redis`, `livekit-server`, `egress`, `token-issuer` e `Caddy` in un unico container gestito dal Supervisor, senza avvisi *Sistema non supportato*).
-2. **Integrazione HACS**: aggiungi `https://github.com/Vinset85/smartofono` in **HACS → Repository personalizzati** (*Integrazione*), installa **Smartofono** e riavvia HA. Il Raspberry Pi viene rilevato automaticamente via mDNS (`_smartofono._tcp.local.`), con Config Flow grafico, card Lovelace autoinstallante, notifiche push con foto, registro eventi e servizi NFC/volti/PIN ospiti.
+2. **Integrazione HACS**: aggiungi `https://github.com/Vinset85/smartofono` in **HACS → Repository personalizzati** (*Integrazione*), installa **Smartofono** e riavvia HA. Il Raspberry Pi viene rilevato automaticamente via mDNS (`_smartofono._tcp.local.`), con Config Flow grafico, card Lovelace autoinstallante, notifiche push con foto, registro eventi, voce notturna, TV PiP, copia giornaliera, icone/sfondi e servizi NFC/volti/PIN ospiti.
+3. **Allineamento segreti**: imposta `token_issuer_secret` (generato dall'add-on) sul Raspberry Pi (`livekit.token_secret`) e la stessa chiave `cmd_secret` sia nelle opzioni dell'integrazione **Smartofono** sia sul Raspberry Pi (`mqtt.cmd_secret`).
 
 Per migrare un'installazione esistente dai container Docker manuali all'add-on Supervisor: `./scripts/install-livekit-addon.sh`.
 

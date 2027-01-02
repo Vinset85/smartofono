@@ -63,23 +63,45 @@ perché è in [hardware/README.md](hardware/README.md#acqua-e-polvere-ip44-non-i
 hardware/                         progetto meccanico: parametri, disegni, modello 3D, render
 installer-rpi/                    app sul pannello (Python + Kivy), installer e annuncio mDNS
 custom_components/smartofono/     integrazione Home Assistant (HACS, Config Flow, Zeroconf, card automatica)
-installer-ha/addons/              add-on Supervisor unificato Smartofono LiveKit (100% supportato)
-installer-ha/                     package, pyscript, card e script di deploy
+smartofono_livekit/               add-on Supervisor unificato Smartofono LiveKit (100% supportato)
+installer-ha/                     package, pyscript legacy, card e script di deploy
 ```
 
 ## Installazione Plug & Play su Home Assistant
 
 Per riprodurre il progetto senza modifiche manuali a YAML, senza copie in `/config/www` e mantenendo Home Assistant **100% supportato**:
 
+### Prerequisiti per una nuova installazione
+
+1. **Broker MQTT**: installa l'add-on **Mosquitto broker** su Home Assistant e crea un utente dedicato per il pannello (es. `videocitofono`).
+2. **Certificati TLS in `/ssl`**: installa l'add-on **Duck DNS** (o Let's Encrypt) in modo da avere `/ssl/fullchain.pem` e `/ssl/privkey.pem` validi per il tuo dominio (es. `tuodominio.duckdns.org`).
+3. **Port-forward sul router** verso l'IP LAN di Home Assistant (tutte porte singole, nessun intervallo):
+
+   | Porta WAN → LAN | Protocollo | Uso |
+   |---|---|---|
+   | `443` | TCP | HTTPS Caddy (Home Assistant + LiveKit signaling + token) |
+   | `80` | TCP | Redirect HTTP → HTTPS (opzionale) |
+   | `8100` | UDP | LiveKit RTP/RTCP single-port mux |
+   | `7881` | TCP | LiveKit ICE/TCP fallback (reti che bloccano UDP) |
+   | `3478` | UDP | TURN UDP (chiamate da 4G/5G o reti restrittive) |
+   | `5349` | TCP | TURN TLS |
+
+4. **Allineamento segreti (Add-on ↔ Integrazione ↔ Raspberry Pi)**:
+   - Al primo avvio, l'add-on **Smartofono LiveKit** genera automaticamente `livekit_api_secret`, `token_issuer_secret` ed `egress_secret` (visibili nei log di avvio o nella configurazione dell'add-on).
+   - Copia `token_issuer_secret` nella configurazione del Raspberry Pi (`/opt/videocitofono/config.json` → `livekit.token_secret`).
+   - Imposta la stessa chiave condivisa (`cmd_secret`) nell'integrazione **Smartofono** (Impostazioni → Dispositivi e servizi → Smartofono → Configura) e nel Raspberry Pi (`mqtt.cmd_secret`) per autenticare i comandi MQTT (`videocitofono/cmd`).
+
+### Procedura (3 passaggi)
+
 1. **Stack video (Add-on Supervisor)**
    - In Home Assistant: **Impostazioni → Componenti aggiuntivi → Raccolta → ⋮ → Repository** → aggiungi `https://github.com/Vinset85/smartofono`.
-   - Installa **Smartofono LiveKit**, inserisci il dominio (es. `tuodominio.duckdns.org`) e l'IP del Raspberry Pi, poi avvialo (i segreti vengono generati automaticamente al primo avvio).
+   - Installa **Smartofono LiveKit**, inserisci il dominio (es. `tuodominio.duckdns.org`), l'IP LAN di HA e l'IP del Raspberry Pi, poi avvialo.
 2. **Integrazione Smartofono (HACS)**
    - In **HACS → ⋮ → Repository personalizzati** aggiungi `https://github.com/Vinset85/smartofono` (categoria *Integrazione*), installa **Smartofono** e riavvia Home Assistant.
    - La card Lovelace (`vc-livekit-call.js`) e l'SDK `livekit-client` vengono registrati automaticamente.
 3. **Raspberry Pi (auto-discovery)**
    - Installa il software sul Raspberry Pi con `./installer-rpi/scripts/install.sh`.
-   - Il Pi annuncia automaticamente il servizio mDNS `_smartofono._tcp.local.`: in Home Assistant compare la scheda **"Nuovo dispositivo rilevato: Smartofono → Configura"** in 1 clic (con entità, notifiche push con foto, registro eventi in `.storage` e servizi per NFC, volti e PIN ospiti).
+   - Il Pi annuncia automaticamente il servizio mDNS `_smartofono._tcp.local.`: in Home Assistant compare la scheda **"Nuovo dispositivo rilevato: Smartofono → Configura"** in 1 clic (entità, notifiche push con foto, registro eventi in `.storage`, voce notturna, TV PiP, copia giornaliera, icone/sfondi e servizi NFC/volti/PIN ospiti).
 
 ### hardware — il pannello
 
