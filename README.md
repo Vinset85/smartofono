@@ -60,10 +60,26 @@ perché è in [hardware/README.md](hardware/README.md#acqua-e-polvere-ip44-non-i
 ## Com'è fatto
 
 ```
-hardware/          progetto meccanico: parametri, disegni, modello 3D, render
-installer-rpi/     l'app che gira sul pannello (Python + Kivy) e il suo installer
-installer-ha/      package, card e automazioni per Home Assistant
+hardware/                         progetto meccanico: parametri, disegni, modello 3D, render
+installer-rpi/                    app sul pannello (Python + Kivy), installer e annuncio mDNS
+custom_components/smartofono/     integrazione Home Assistant (HACS, Config Flow, Zeroconf, card automatica)
+installer-ha/addons/              add-on Supervisor unificato Smartofono LiveKit (100% supportato)
+installer-ha/                     package, pyscript, card e script di deploy
 ```
+
+## Installazione Plug & Play su Home Assistant
+
+Per riprodurre il progetto senza modifiche manuali a YAML, senza copie in `/config/www` e mantenendo Home Assistant **100% supportato**:
+
+1. **Stack video (Add-on Supervisor)**
+   - In Home Assistant: **Impostazioni → Componenti aggiuntivi → Raccolta → ⋮ → Repository** → aggiungi `https://github.com/Vinset85/smartofono`.
+   - Installa **Smartofono LiveKit**, inserisci il dominio (es. `tuodominio.duckdns.org`) e l'IP del Raspberry Pi, poi avvialo (i segreti vengono generati automaticamente al primo avvio).
+2. **Integrazione Smartofono (HACS)**
+   - In **HACS → ⋮ → Repository personalizzati** aggiungi `https://github.com/Vinset85/smartofono` (categoria *Integrazione*), installa **Smartofono** e riavvia Home Assistant.
+   - La card Lovelace (`vc-livekit-call.js`) e l'SDK `livekit-client` vengono registrati automaticamente.
+3. **Raspberry Pi (auto-discovery)**
+   - Installa il software sul Raspberry Pi con `./installer-rpi/scripts/install.sh`.
+   - Il Pi annuncia automaticamente il servizio mDNS `_smartofono._tcp.local.`: in Home Assistant compare la scheda **"Nuovo dispositivo rilevato: Smartofono → Configura"** in 1 clic (con entità, notifiche push con foto, registro eventi in `.storage` e servizi per NFC, volti e PIN ospiti).
 
 ### hardware — il pannello
 

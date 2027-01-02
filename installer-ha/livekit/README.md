@@ -2,6 +2,8 @@
 
 Stack media-server SFU + reverse proxy TLS unificato.
 
+> **Modalità consigliata (Plug & Play, HA supportato):** usa l'add-on Supervisor unificato **Smartofono LiveKit** (`installer-ha/addons/smartofono_livekit/`, installabile aggiungendo `https://github.com/Vinset85/smartofono` nei Repository di HA, oppure da Mac con `installer-ha/scripts/install-livekit-addon.sh`). Le istruzioni sotto restano valide per il deploy Docker manuale (`start.sh`).
+
 ## Architettura
 
 ```

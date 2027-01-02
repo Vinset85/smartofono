@@ -13,7 +13,16 @@ LiveKit per le videochiamate.
 - addon **Advanced SSH & Web Terminal**, per arrivare a `/config`
 - per le videochiamate, lo stack **LiveKit**: vedi [livekit/README.md](livekit/README.md)
 
-## Installazione
+## Installazione Plug & Play (consigliata)
+
+1. **Add-on LiveKit**: aggiungi `https://github.com/Vinset85/smartofono` in **Impostazioni → Componenti aggiuntivi → Repository** e installa **Smartofono LiveKit** (avvia `redis`, `livekit-server`, `egress`, `token-issuer` e `Caddy` in un unico container gestito dal Supervisor, senza avvisi *Sistema non supportato*).
+2. **Integrazione HACS**: aggiungi `https://github.com/Vinset85/smartofono` in **HACS → Repository personalizzati** (*Integrazione*), installa **Smartofono** e riavvia HA. Il Raspberry Pi viene rilevato automaticamente via mDNS (`_smartofono._tcp.local.`), con Config Flow grafico, card Lovelace autoinstallante, notifiche push con foto, registro eventi e servizi NFC/volti/PIN ospiti.
+
+Per migrare un'installazione esistente dai container Docker manuali all'add-on Supervisor: `./scripts/install-livekit-addon.sh`.
+
+---
+
+## Installazione manuale (legacy con `packages/` e `pyscript/`)
 
 L'installer gira **sull'host di Home Assistant**, non dal Mac: ha bisogno di
 vedere `/config`. Dal terminale dell'addon SSH, con la cartella del progetto
