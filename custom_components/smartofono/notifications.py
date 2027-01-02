@@ -65,7 +65,12 @@ class SmartofonoNotifier:
                 self._in_corso = True
                 self._caller = camp.replace("_", " ").title() if camp else "qualcuno"
                 self._schedule(self._send_call(with_photo=False))
-            elif stato.startswith("risposto") or stato in ("terminata", "annullata", "idle"):
+            elif stato.startswith("risposto") or stato in (
+                "terminata",
+                "annullata",
+                "idle",
+                "porta_aperta",
+            ):
                 if self._in_corso:
                     self._in_corso = False
                     self._schedule(self._clear_call())
