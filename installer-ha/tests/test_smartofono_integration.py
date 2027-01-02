@@ -48,6 +48,20 @@ def test_registro_eventi_usa_storage_privato():
     assert "MAX_ENTRIES = 100" in src
 
 
+def test_servizi_accessi_dichiarati():
+    src = (COMP / "access.py").read_text()
+    svc = (COMP / "services.yaml").read_text()
+    for nome in (
+        "nfc_iscrivi",
+        "nfc_rimuovi",
+        "volto_iscrivi",
+        "volto_rimuovi",
+        "pin_ospite_crea",
+        "pin_ospite_rimuovi",
+    ):
+        assert nome in src and f"{nome}:" in svc
+
+
 def test_card_frontend_incluse():
     www = COMP / "www"
     assert (www / "vc-livekit-call.js").is_file()

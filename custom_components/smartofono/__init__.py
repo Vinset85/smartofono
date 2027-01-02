@@ -25,6 +25,7 @@ from .const import (
     STATIC_URL_PREFIX,
 )
 
+from .access import register_access_services
 from .history import SmartofonoHistory
 from .notifications import SmartofonoNotifier
 
@@ -109,6 +110,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, "riavvia", _handle_riavvia)
     if not hass.services.has_service(DOMAIN, "pulisci_registro"):
         hass.services.async_register(DOMAIN, "pulisci_registro", _handle_pulisci_registro)
+    register_access_services(hass, entry, async_publish_cmd)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     notifier = SmartofonoNotifier(hass, entry, async_publish_cmd)

@@ -10,3 +10,69 @@ riavvia:
 pulisci_registro:
   name: Pulisci registro eventi
   description: Svuota il registro chiamate e audit salvato da Smartofono.
+nfc_iscrivi:
+  name: Iscrivi badge NFC
+  description: Avvia la registrazione di un nuovo badge NFC sul pannello.
+  fields:
+    nome:
+      name: Nome
+      required: true
+      selector:
+        text:
+nfc_rimuovi:
+  name: Rimuovi badge NFC
+  description: Elimina un badge NFC registrato tramite UID.
+  fields:
+    uid:
+      name: UID badge
+      required: true
+      selector:
+        text:
+volto_iscrivi:
+  name: Iscrivi volto
+  description: Avvia l'acquisizione di un nuovo volto sul pannello.
+  fields:
+    nome:
+      name: Nome
+      required: true
+      selector:
+        text:
+volto_rimuovi:
+  name: Rimuovi volto
+  description: Elimina un volto registrato.
+  fields:
+    nome:
+      name: Nome
+      required: true
+      selector:
+        text:
+pin_ospite_crea:
+  name: Crea PIN ospite
+  description: Crea un PIN temporaneo a scadenza per un ospite.
+  fields:
+    nome:
+      name: Nome ospite
+      required: true
+      selector:
+        text:
+    pin:
+      name: Codice PIN
+      required: true
+      selector:
+        text:
+    ore:
+      name: Durata (ore)
+      default: 24
+      selector:
+        number:
+          min: 1
+          max: 720
+pin_ospite_rimuovi:
+  name: Rimuovi PIN ospite
+  description: Revoca un PIN ospite esistente.
+  fields:
+    pin_id:
+      name: ID PIN
+      required: true
+      selector:
+        text:
