@@ -86,10 +86,9 @@ Per riprodurre il progetto senza modifiche manuali a YAML, senza copie in `/conf
    | `3478` | UDP | TURN UDP (chiamate da 4G/5G o reti restrittive) |
    | `5349` | TCP | TURN TLS |
 
-4. **Allineamento segreti (Add-on ↔ Integrazione ↔ Raspberry Pi)**:
-   - Al primo avvio, l'add-on **Smartofono LiveKit** genera automaticamente `livekit_api_secret`, `token_issuer_secret` ed `egress_secret` (visibili nei log di avvio o nella configurazione dell'add-on).
-   - Copia `token_issuer_secret` nella configurazione del Raspberry Pi (`/opt/videocitofono/config.json` → `livekit.token_secret`).
-   - Imposta la stessa chiave condivisa (`cmd_secret`) nell'integrazione **Smartofono** (Impostazioni → Dispositivi e servizi → Smartofono → Configura) e nel Raspberry Pi (`mqtt.cmd_secret`) per autenticare i comandi MQTT (`videocitofono/cmd`).
+4. **Allineamento segreti automatico (Pairing zero-touch)**:
+   - Al primo avvio, l'add-on **Smartofono LiveKit** genera automaticamente `livekit_api_secret`, `token_issuer_secret` ed `egress_secret`.
+   - Sul Raspberry Pi, `smartofono-pairing.service` mostra un **codice monouso a 6 cifre direttamente a schermo**; inserendolo nel Config Flow di Home Assistant vengono inviati automaticamente al Pi l'IP LAN di HA, le credenziali MQTT, `cmd_secret` e gli endpoint LiveKit (`config.override.yaml` con permessi `0600`), senza modificare file a mano.
 
 ### Procedura (3 passaggi)
 
@@ -99,9 +98,9 @@ Per riprodurre il progetto senza modifiche manuali a YAML, senza copie in `/conf
 2. **Integrazione Smartofono (HACS)**
    - In **HACS → ⋮ → Repository personalizzati** aggiungi `https://github.com/Vinset85/smartofono` (categoria *Integrazione*), installa **Smartofono** e riavvia Home Assistant.
    - La card Lovelace (`vc-livekit-call.js`) e l'SDK `livekit-client` vengono registrati automaticamente.
-3. **Raspberry Pi (auto-discovery)**
-   - Installa il software sul Raspberry Pi con `./installer-rpi/scripts/install.sh`.
-   - Il Pi annuncia automaticamente il servizio mDNS `_smartofono._tcp.local.`: in Home Assistant compare la scheda **"Nuovo dispositivo rilevato: Smartofono → Configura"** in 1 clic (entità, notifiche push con foto, registro eventi in `.storage`, voce notturna, TV PiP, copia giornaliera, icone/sfondi e servizi NFC/volti/PIN ospiti).
+3. **Raspberry Pi (first-boot + pairing + OTA)**
+   - Avvia il Raspberry Pi con `installer-rpi/scripts/first-boot.sh` (o `./installer-rpi/scripts/install.sh`): il Pi annuncia `_smartofono._tcp.local.` e mostra a schermo il **codice a 6 cifre**.
+   - In Home Assistant clicca **"Nuovo dispositivo rilevato: Smartofono → Configura"** e inserisci il codice a schermo: il pannello si configura e si riavvia da solo (entità, notifiche push con foto, registro eventi in `.storage`, voce notturna, TV PiP, copia giornaliera, icone/sfondi, servizi NFC/volti/PIN ospiti e **aggiornamenti OTA** dal pulsante `Aggiorna pannello (OTA)` con rollback automatico).
 
 ### hardware — il pannello
 

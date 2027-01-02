@@ -16,7 +16,7 @@ LiveKit per le videochiamate.
 
 1. **Add-on LiveKit**: aggiungi `https://github.com/Vinset85/smartofono` in **Impostazioni → Componenti aggiuntivi → Repository** e installa **Smartofono LiveKit** (avvia `redis`, `livekit-server`, `egress`, `token-issuer` e `Caddy` in un unico container gestito dal Supervisor, senza avvisi *Sistema non supportato*).
 2. **Integrazione HACS**: aggiungi `https://github.com/Vinset85/smartofono` in **HACS → Repository personalizzati** (*Integrazione*), installa **Smartofono** e riavvia HA. Il Raspberry Pi viene rilevato automaticamente via mDNS (`_smartofono._tcp.local.`), con Config Flow grafico, card Lovelace autoinstallante, notifiche push con foto, registro eventi, voce notturna, TV PiP, copia giornaliera, icone/sfondi e servizi NFC/volti/PIN ospiti.
-3. **Allineamento segreti**: imposta `token_issuer_secret` (generato dall'add-on) sul Raspberry Pi (`livekit.token_secret`) e la stessa chiave `cmd_secret` sia nelle opzioni dell'integrazione **Smartofono** sia sul Raspberry Pi (`mqtt.cmd_secret`).
+3. **Pairing zero-touch e OTA**: al primo avvio il Raspberry Pi mostra a schermo un codice monouso a 6 cifre (`smartofono-pairing.service`). Inserendolo nel Config Flow di **Smartofono** (o via servizio `smartofono.abbina_pannello`), HA rileva automaticamente il proprio IP LAN e le credenziali MQTT e invia tutto al Pi in `config.override.yaml` (`0600`). Gli aggiornamenti successivi del Pi si lanciano direttamente da HA con il pulsante **Aggiorna pannello (OTA)** (`smartofono.aggiorna_pannello`), con rollback automatico in caso di errore.
 
 Per migrare un'installazione esistente dai container Docker manuali all'add-on Supervisor: `./scripts/install-livekit-addon.sh`.
 

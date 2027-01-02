@@ -36,8 +36,11 @@ installer-rpi/
 │   └── assets/                 # icone, sfondi, suoni
 ├── tests/                      # girano anche senza Raspberry, solo stdlib
 ├── config/                     # go2rtc, Mosquitto, aggiornamenti automatici
-├── systemd/                    # servizio, guardiano del kiosk, volume microfono
+├── systemd/                    # servizio, pairing primo avvio, guardiano kiosk, microfono
 └── scripts/
+    ├── first-boot.sh           # primo avvio zero-touch (Raspberry Pi Imager)
+    ├── pairing_server.py       # server pairing locale (:8765, codice 6 cifre a schermo)
+    ├── ota_update.sh           # aggiornamento OTA da HA con rollback automatico
     ├── deploy.sh               # dal Mac: copia, installa, riavvia
     ├── install.sh              # sul Pi: pacchetti, venv, servizi, permessi
     ├── restore-backup.sh       # ripristina un backup giornaliero
@@ -46,6 +49,10 @@ installer-rpi/
 ```
 
 ## Installazione su RPi5
+
+### Primo avvio zero-touch (consigliato)
+
+Esegui `scripts/first-boot.sh` (o `./scripts/install.sh` sul Pi): installa tutto, abilita l'annuncio mDNS `_smartofono._tcp` e avvia `smartofono-pairing.service`, mostrando a schermo il **codice monouso a 6 cifre**. Apri Home Assistant, clicca sulla scheda **Smartofono** rilevata e inserisci il codice: MQTT, `cmd_secret` ed endpoint LiveKit vengono scritti automaticamente in `app/config/config.override.yaml` (`0600`). Gli aggiornamenti futuri si eseguono da Home Assistant tramite il pulsante **Aggiorna pannello (OTA)**.
 
 ### Deploy automatico (Mac → Pi)
 
