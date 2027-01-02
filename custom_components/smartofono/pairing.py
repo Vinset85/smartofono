@@ -1,0 +1,77 @@
+"""Client di pairing zero-touch verso il Raspberry Pi Smartofono."""
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import urllib.error
+import urllib.request
+from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
+
+PAIRING_PORT = 8765
+PAIRING_TIMEOUT = 10
+
+
+def generate_cmd_secret() -> str:
+    """Genera una chiave condivisa crittograficamente sicura per i comandi MQTT."""
+    return secrets.token_hex(32)
+
+
+def claim_panel_sync(
+    host: str,
+    code: str,
+    *,
+    cmd_secret: str,
+    mqtt_prefix: str = "videocitofono",
+    token_url: str = "",
+    token_secret: str = "",
+    mqtt_host: str = "",
+    mqtt_port: int | None = None,
+    mqtt_user: str = "",
+    mqtt_password: str = "",
+    port: int = PAIRING_PORT,
+    timeout: int = PAIRING_TIMEOUT,
+) -> tuple[bool, str]:
+    """Invia il payload di pairing al server HTTP locale del pannello."""
+    url = f"http://{host}:{port}/pairing/claim"
+    payload: dict[str, Any] = {
+        "code": code.strip(),
+        "mqtt_prefix": mqtt_prefix.strip("/"),
+        "cmd_secret": cmd_secret,
+    }
+    if token_url:
+        payload["token_url"] = token_url
+    if token_secret:
+        payload["token_secret"] = token_secret
+    if mqtt_host:
+        payload["mqtt_host"] = mqtt_host
+    if mqtt_port:
+        payload["mqtt_port"] = mqtt_port
+    if mqtt_user:
+        payload["mqtt_user"] = mqtt_user
+    if mqtt_password:
+        payload["mqtt_password"] = mqtt_password
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8") or "{}")
+            if resp.status == 200 and body.get("ok"):
+                return True, "ok"
+            return False, str(body.get("error", f"http_{resp.status}"))
+    except urllib.error.HTTPError as err:
+        try:
+            body = json.loads(err.read().decode("utf-8") or "{}")
+            return False, str(body.get("error", f"http_{err.code}"))
+        except Exception:
+            return False, f"http_{err.code}"
+    except Exception as err:
+        _LOGGER.warning("Errore pairing verso %s: %s", url, err)
+        return False, "cannot_connect"

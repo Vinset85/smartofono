@@ -1704,6 +1704,17 @@ class VideocitofonoApp(App):
                     _t.sleep(1.0)
                     subprocess.run(["sudo", "/sbin/reboot"], check=False)
                 threading.Thread(target=_reboot, daemon=True).start()
+            elif action == "ota_update":
+                branch = str(payload.get("branch", "main")).strip() or "main"
+                LOG.warning("ota_update via MQTT (branch=%s)", branch)
+                self.mqtt.publish_evento("ota_update_request")
+                def _ota():
+                    script = "/opt/videocitofono/scripts/ota_update.sh"
+                    if os.path.isfile(script):
+                        subprocess.run([script, branch], check=False)
+                    else:
+                        LOG.error("Script OTA non trovato: %s", script)
+                threading.Thread(target=_ota, daemon=True).start()
             elif action == "livekit_preview":
                 self._handle_livekit_preview(payload)
             elif action == "install_deps":

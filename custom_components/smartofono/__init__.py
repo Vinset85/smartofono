@@ -131,6 +131,46 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def _handle_pulisci_registro(_call: ServiceCall) -> None:
         await history.async_clear()
 
+    async def _handle_aggiorna_pannello(call: ServiceCall) -> None:
+        branch = str(call.data.get("branch", "main")).strip() or "main"
+        await async_publish_cmd(hass, entry, "ota_update", {"branch": branch})
+
+    async def _handle_abbina_pannello(call: ServiceCall) -> None:
+        from .pairing import claim_panel_sync, generate_cmd_secret
+
+        code = str(call.data.get("code", "")).strip()
+        host = str(
+            call.data.get("host")
+            or entry.options.get(CONF_HOST, entry.data.get(CONF_HOST, DEFAULT_HOST))
+        ).strip()
+        cmd_secret = str(
+            call.data.get("cmd_secret")
+            or entry.options.get(CONF_CMD_SECRET, entry.data.get(CONF_CMD_SECRET, ""))
+            or generate_cmd_secret()
+        ).strip()
+        prefix = str(
+            entry.options.get(
+                CONF_MQTT_PREFIX, entry.data.get(CONF_MQTT_PREFIX, DEFAULT_MQTT_PREFIX)
+            )
+        ).strip("/")
+        token_url = str(
+            call.data.get("token_url")
+            or entry.options.get(CONF_TOKEN_URL, entry.data.get(CONF_TOKEN_URL, ""))
+        ).strip()
+        token_secret = str(call.data.get("token_secret", "")).strip()
+        ok, err = await hass.async_add_executor_job(
+            lambda: claim_panel_sync(
+                host,
+                code,
+                cmd_secret=cmd_secret,
+                mqtt_prefix=prefix,
+                token_url=token_url,
+                token_secret=token_secret,
+            )
+        )
+        if not ok:
+            raise ValueError(f"Pairing fallito verso {host}: {err}")
+
     if not hass.services.has_service(DOMAIN, "apri_porta"):
         hass.services.async_register(DOMAIN, "apri_porta", _handle_apri_porta)
     if not hass.services.has_service(DOMAIN, "risveglia"):
@@ -139,6 +179,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, "riavvia", _handle_riavvia)
     if not hass.services.has_service(DOMAIN, "pulisci_registro"):
         hass.services.async_register(DOMAIN, "pulisci_registro", _handle_pulisci_registro)
+    if not hass.services.has_service(DOMAIN, "aggiorna_pannello"):
+        hass.services.async_register(
+            DOMAIN, "aggiorna_pannello", _handle_aggiorna_pannello
+        )
+    if not hass.services.has_service(DOMAIN, "abbina_pannello"):
+        hass.services.async_register(DOMAIN, "abbina_pannello", _handle_abbina_pannello)
     register_access_services(hass, entry, async_publish_cmd)
     entry.async_on_unload(await async_register_guest_pin_listener(hass, entry))
 

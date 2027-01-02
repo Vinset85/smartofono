@@ -192,3 +192,29 @@ tv_pip:
       name: Campanello
       selector:
         text:
+aggiorna_pannello:
+  name: Aggiorna pannello (OTA)
+  description: Avvia l'aggiornamento OTA del Raspberry Pi con rollback automatico in caso di errore.
+  fields:
+    branch:
+      name: Branch Git
+      default: main
+      selector:
+        text:
+abbina_pannello:
+  name: Abbina pannello (Pairing)
+  description: Invia segreti MQTT/LiveKit al Raspberry Pi usando il codice monouso a 6 cifre.
+  fields:
+    code:
+      name: Codice pairing (6 cifre)
+      required: true
+      selector:
+        text:
+    host:
+      name: Host o IP del pannello
+      selector:
+        text:
+    token_secret:
+      name: Token issuer secret LiveKit
+      selector:
+        text:

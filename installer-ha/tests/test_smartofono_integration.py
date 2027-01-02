@@ -98,3 +98,78 @@ def test_card_frontend_incluse():
     assert (www / "vc-livekit-call.js").is_file()
     assert (www / "vc-livekit.js").is_file()
     assert any(www.glob("livekit-client-*.umd.min.js"))
+
+
+def test_pairing_server_e_client_end_to_end():
+    import importlib.util
+    import stat
+    import tempfile
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    srv_path = REPO / "installer-rpi" / "scripts" / "pairing_server.py"
+    spec = importlib.util.spec_from_file_location("pairing_server", srv_path)
+    assert spec and spec.loader
+    ps = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ps)
+
+    cli_path = COMP / "pairing.py"
+    cspec = importlib.util.spec_from_file_location("smartofono_pairing", cli_path)
+    assert cspec and cspec.loader
+    pc = importlib.util.module_from_spec(cspec)
+    cspec.loader.exec_module(pc)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg_file = Path(tmp) / "config.json"
+        state = ps.PairingState(config_path=cfg_file, ttl_seconds=60, max_attempts=3)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), ps.make_handler(state))
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            # Codice errato -> 403
+            ok, err = pc.claim_panel_sync(
+                "127.0.0.1", "000000", cmd_secret="abc", port=port
+            )
+            assert not ok and err == "invalid_code"
+
+            # Codice valido -> 200 e salvataggio atomico 0600
+            secret = pc.generate_cmd_secret()
+            assert len(secret) == 64
+            ok, err = pc.claim_panel_sync(
+                "127.0.0.1",
+                state.code,
+                cmd_secret=secret,
+                mqtt_prefix="videocitofono",
+                token_url="http://192.168.1.160:8081/token",
+                token_secret="tok123",
+                port=port,
+            )
+            assert ok and err == "ok"
+            saved = json.loads(cfg_file.read_text(encoding="utf-8"))
+            assert saved["mqtt"]["cmd_secret"] == secret
+            assert saved["livekit"]["token_secret"] == "tok123"
+            mode = stat.S_IMODE(cfg_file.stat().st_mode)
+            assert mode == 0o600
+
+            # Secondo tentativo dopo pairing -> 409
+            ok, err = pc.claim_panel_sync(
+                "127.0.0.1", "123456", cmd_secret="xyz", port=port
+            )
+            assert not ok and err == "already_paired"
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+def test_ota_script_e_servizi():
+    ota = REPO / "installer-rpi" / "scripts" / "ota_update.sh"
+    assert ota.is_file()
+    ota_src = ota.read_text()
+    assert "rollback" in ota_src.lower()
+    assert "flock" in ota_src
+    svc = (COMP / "services.yaml").read_text()
+    assert "aggiorna_pannello:" in svc
+    assert "abbina_pannello:" in svc
+    btn = (COMP / "button.py").read_text()
+    assert '"ota_update"' in btn

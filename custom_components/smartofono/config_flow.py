@@ -85,18 +85,45 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         host = self._discovered_host or DEFAULT_HOST
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                title="Smartofono",
-                data={
-                    CONF_HOST: host,
-                    CONF_MQTT_PREFIX: DEFAULT_MQTT_PREFIX,
-                    CONF_CMD_SECRET: "",
-                    CONF_TOKEN_URL: DEFAULT_TOKEN_URL,
-                },
-            )
+            pairing_code = str(user_input.get("pairing_code", "")).strip()
+            cmd_secret = str(user_input.get(CONF_CMD_SECRET, "")).strip()
+            if pairing_code:
+                from .pairing import claim_panel_sync, generate_cmd_secret
+
+                if not cmd_secret:
+                    cmd_secret = generate_cmd_secret()
+                ok, err = await self.hass.async_add_executor_job(
+                    lambda: claim_panel_sync(
+                        host,
+                        pairing_code,
+                        cmd_secret=cmd_secret,
+                        mqtt_prefix=DEFAULT_MQTT_PREFIX,
+                        token_url=DEFAULT_TOKEN_URL,
+                    )
+                )
+                if not ok:
+                    errors["base"] = err
+            if not errors:
+                return self.async_create_entry(
+                    title="Smartofono",
+                    data={
+                        CONF_HOST: host,
+                        CONF_MQTT_PREFIX: DEFAULT_MQTT_PREFIX,
+                        CONF_CMD_SECRET: cmd_secret,
+                        CONF_TOKEN_URL: DEFAULT_TOKEN_URL,
+                    },
+                )
         return self.async_show_form(
             step_id="zeroconf_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("pairing_code", default=""): str,
+                    vol.Optional(CONF_CMD_SECRET, default=""): str,
+                }
+            ),
+            errors=errors,
             description_placeholders={"host": host},
         )
 

@@ -19,6 +19,7 @@ async def async_setup_entry(
             SmartofonoButton(entry, "apri_porta", "Apri porta", "mdi:door-open"),
             SmartofonoButton(entry, "risveglia", "Risveglia schermo", "mdi:monitor-eye"),
             SmartofonoButton(entry, "restart_app", "Riavvia pannello", "mdi:restart"),
+            SmartofonoButton(entry, "ota_update", "Aggiorna pannello (OTA)", "mdi:update"),
         ]
     )
 
