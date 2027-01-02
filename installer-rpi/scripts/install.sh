@@ -169,12 +169,16 @@ $APP_USER ALL=(ALL) NOPASSWD: $APP_ROOT/scripts/nfc-usb-reset.sh
 EOF
 sudo chmod 0440 /etc/sudoers.d/videocitofono
 
-echo "--> Script utilità (restore defaults config)"
+echo "--> Script utilità (restore defaults, pairing zero-touch, OTA)"
 sudo mkdir -p "$APP_ROOT/scripts"
 sudo install -m 0755 "$REPO_ROOT/scripts/restore_config_defaults.py" \
     "$APP_ROOT/scripts/restore_config_defaults.py"
 sudo install -m 0755 "$REPO_ROOT/scripts/pregenera_voce.py" \
     "$APP_ROOT/scripts/pregenera_voce.py"
+sudo install -m 0755 "$REPO_ROOT/scripts/pairing_server.py" \
+    "$APP_ROOT/scripts/pairing_server.py"
+sudo install -m 0755 "$REPO_ROOT/scripts/ota_update.sh" \
+    "$APP_ROOT/scripts/ota_update.sh"
 sudo chown "$APP_USER:$APP_USER" "$APP_ROOT/scripts/restore_config_defaults.py"
 
 echo "--> Ripristino config di default da config.example.yaml"
@@ -223,6 +227,8 @@ sudo install -m 0755 "$REPO_ROOT/scripts/vc-mic-ffmpeg" /usr/local/bin/vc-mic-ff
 echo "--> Installazione service systemd"
 sudo install -m 0644 "$REPO_ROOT/systemd/videocitofono.service" \
     /etc/systemd/system/videocitofono.service
+sudo install -m 0644 "$REPO_ROOT/systemd/smartofono-pairing.service" \
+    /etc/systemd/system/smartofono-pairing.service
 sudo install -m 0644 "$REPO_ROOT/systemd/videocitofono-kiosk-guard.service" \
     /etc/systemd/system/videocitofono-kiosk-guard.service
 sudo install -m 0644 "$REPO_ROOT/systemd/videocitofono-kiosk-guard.timer" \
@@ -230,6 +236,7 @@ sudo install -m 0644 "$REPO_ROOT/systemd/videocitofono-kiosk-guard.timer" \
 sudo rm -f /etc/systemd/system/videocitofono-nfc-prep.service
 sudo systemctl daemon-reload
 sudo systemctl enable videocitofono.service
+sudo systemctl enable smartofono-pairing.service
 sudo systemctl disable videocitofono-kiosk-guard.service 2>/dev/null || true
 sudo systemctl enable --now videocitofono-kiosk-guard.timer
 # Raspberry Pi Connect/WayVNC non serve in kiosk e al boot fallisce.

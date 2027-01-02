@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Aggiornamento OTA del pannello Smartofono con rollback automatico.
+# Aggiornamento OTA completo del pannello Smartofono con rollback automatico.
 # Lanciato dal comando MQTT autenticato `ota_update` oppure manualmente sul Pi.
 set -euo pipefail
 
+REPO_URL="${SMARTOFONO_REPO_URL:-https://github.com/Vinset85/smartofono.git}"
 REPO_DIR="${SMARTOFONO_REPO_DIR:-/opt/videocitofono-src}"
 APP_DIR="${SMARTOFONO_APP_DIR:-/opt/videocitofono}"
 BRANCH="${1:-main}"
@@ -21,9 +22,20 @@ if ! flock -n 9; then
   exit 0
 fi
 
+_sync_app() {
+  rsync -a --delete \
+    --exclude='__pycache__' \
+    --exclude='data/' \
+    --filter='protect assets/sfondi/***' \
+    --filter='protect assets/avatars/***' \
+    --exclude='config/*.bak' \
+    --exclude='config/config.yaml' \
+    --exclude='config/config.override.yaml' \
+    "$REPO_DIR/installer-rpi/app/" "$APP_DIR/app/"
+}
+
 if [[ ! -d "$REPO_DIR/.git" ]]; then
-  echo "Repository sorgente non trovato in $REPO_DIR" >&2
-  exit 1
+  git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$REPO_DIR"
 fi
 
 cd "$REPO_DIR"
@@ -39,11 +51,7 @@ if [[ "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
   exit 0
 fi
 
-cp -f "$REPO_DIR/installer-rpi/app/main.py" "$APP_DIR/main.py"
-if [[ -f "$REPO_DIR/installer-rpi/app/videocitofono.kv" ]]; then
-  cp -f "$REPO_DIR/installer-rpi/app/videocitofono.kv" "$APP_DIR/videocitofono.kv"
-fi
-
+_sync_app
 sudo systemctl restart "$SERVICE"
 
 # Verifica salute entro 20 secondi, altrimenti rollback automatico
@@ -57,9 +65,6 @@ done
 
 echo "Servizio non attivo dopo OTA, rollback a $PREV_COMMIT" >&2
 git reset --hard --quiet "$PREV_COMMIT"
-cp -f "$REPO_DIR/installer-rpi/app/main.py" "$APP_DIR/main.py"
-if [[ -f "$REPO_DIR/installer-rpi/app/videocitofono.kv" ]]; then
-  cp -f "$REPO_DIR/installer-rpi/app/videocitofono.kv" "$APP_DIR/videocitofono.kv"
-fi
+_sync_app
 sudo systemctl restart "$SERVICE"
 exit 1

@@ -1,0 +1,16 @@
+[Unit]
+Description=Smartofono Pairing Server (primo avvio zero-touch)
+After=network-online.target avahi-daemon.service
+Wants=network-online.target
+ConditionPathExists=!/opt/videocitofono/app/config/config.override.yaml
+
+[Service]
+Type=simple
+User=vinset
+Group=vinset
+ExecStart=/opt/videocitofono/venv/bin/python3 /opt/videocitofono/scripts/pairing_server.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

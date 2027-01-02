@@ -120,8 +120,12 @@ def test_pairing_server_e_client_end_to_end():
     cspec.loader.exec_module(pc)
 
     with tempfile.TemporaryDirectory() as tmp:
-        cfg_file = Path(tmp) / "config.json"
-        state = ps.PairingState(config_path=cfg_file, ttl_seconds=60, max_attempts=3)
+        cfg_file = Path(tmp) / "config.override.yaml"
+        code_file = Path(tmp) / "pairing-code"
+        state = ps.PairingState(
+            config_path=cfg_file, ttl_seconds=60, max_attempts=3, code_file=code_file
+        )
+        assert code_file.read_text().strip() == state.code
         server = ThreadingHTTPServer(("127.0.0.1", 0), ps.make_handler(state))
         port = server.server_address[1]
         t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -133,22 +137,25 @@ def test_pairing_server_e_client_end_to_end():
             )
             assert not ok and err == "invalid_code"
 
-            # Codice valido -> 200 e salvataggio atomico 0600
+            # Codice valido -> 200 e salvataggio atomico 0600 in config.override.yaml
             secret = pc.generate_cmd_secret()
             assert len(secret) == 64
             ok, err = pc.claim_panel_sync(
                 "127.0.0.1",
                 state.code,
                 cmd_secret=secret,
+                mqtt_host="192.168.1.160",
                 mqtt_prefix="videocitofono",
                 token_url="http://192.168.1.160:8081/token",
                 token_secret="tok123",
                 port=port,
             )
             assert ok and err == "ok"
-            saved = json.loads(cfg_file.read_text(encoding="utf-8"))
+            saved = ps._load_mapping(cfg_file)
+            assert saved["mqtt"]["broker"] == "192.168.1.160"
             assert saved["mqtt"]["cmd_secret"] == secret
             assert saved["livekit"]["token_secret"] == "tok123"
+            assert not code_file.exists()
             mode = stat.S_IMODE(cfg_file.stat().st_mode)
             assert mode == 0o600
 
@@ -168,6 +175,10 @@ def test_ota_script_e_servizi():
     ota_src = ota.read_text()
     assert "rollback" in ota_src.lower()
     assert "flock" in ota_src
+    assert "rsync -a --delete" in ota_src
+    assert "config/config.override.yaml" in ota_src
+    unit = REPO / "installer-rpi" / "systemd" / "smartofono-pairing.service"
+    assert unit.is_file()
     svc = (COMP / "services.yaml").read_text()
     assert "aggiorna_pannello:" in svc
     assert "abbina_pannello:" in svc
