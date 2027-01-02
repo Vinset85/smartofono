@@ -10,7 +10,12 @@
           "cmd_secret": "MQTT command secret (optional)",
           "token_url": "LiveKit Token Issuer URL",
           "notify_service": "Notification service (e.g. notify.videocitofono)",
-          "notifications_enabled": "Enable built-in push notifications (disable YAML automation first)"
+          "notifications_enabled": "Enable built-in push notifications (disable YAML automation first)",
+          "gate_script": "HA gate script (e.g. script.cancello_ingresso)",
+          "night_voice_enabled": "Built-in day/night voice volume",
+          "backup_enabled": "Built-in daily Pi backup (09:30)",
+          "assets_enabled": "Auto-refresh icons/backgrounds on startup",
+          "tv_pip_enabled": "Automatic TV PiP popup on call"
         }
       },
       "zeroconf_confirm": {
@@ -32,7 +37,12 @@
           "cmd_secret": "MQTT command secret (optional)",
           "token_url": "LiveKit Token Issuer URL",
           "notify_service": "Notification service (e.g. notify.videocitofono)",
-          "notifications_enabled": "Enable built-in push notifications (disable YAML automation first)"
+          "notifications_enabled": "Enable built-in push notifications (disable YAML automation first)",
+          "gate_script": "HA gate script (e.g. script.cancello_ingresso)",
+          "night_voice_enabled": "Built-in day/night voice volume",
+          "backup_enabled": "Built-in daily Pi backup (09:30)",
+          "assets_enabled": "Auto-refresh icons/backgrounds on startup",
+          "tv_pip_enabled": "Automatic TV PiP popup on call"
         }
       }
     }

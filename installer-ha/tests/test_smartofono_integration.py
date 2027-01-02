@@ -44,7 +44,8 @@ def test_notifiche_senza_query_su_image_proxy():
 def test_registro_eventi_usa_storage_privato():
     src = (COMP / "history.py").read_text()
     assert "from homeassistant.helpers.storage import Store" in src
-    assert "/config/www" not in src
+    assert '"/config/www' not in src
+    assert 'path("www"' not in src
     assert "MAX_ENTRIES = 100" in src
 
 
@@ -78,6 +79,18 @@ def test_addon_root_e_nessun_ip_cablato():
     assert (addon / "templates" / "livekit.yaml").is_file()
     const_src = (COMP / "const.py").read_text()
     assert "192.168." not in const_src
+
+
+def test_protocollo_cmd_e_servizi_migrati():
+    init_src = (COMP / "__init__.py").read_text()
+    assert 'f"{prefix}/cmd"' in init_src
+    assert '"wake"' in init_src
+    assert "porta_aperta" in init_src
+    for rel in ("night_voice.py", "backup.py", "assets.py", "tv_pip.py"):
+        assert (COMP / rel).is_file(), rel
+    svc = (COMP / "services.yaml").read_text()
+    for nome in ("content_b64", "valid_hours", "carica_defaults", "tv_pip"):
+        assert nome in svc
 
 
 def test_card_frontend_incluse():

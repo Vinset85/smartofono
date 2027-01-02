@@ -10,6 +10,7 @@ from homeassistant.data_entry_flow import FlowResult
 
 from .const import (
     CONF_CMD_SECRET,
+    CONF_GATE_SCRIPT,
     CONF_HOST,
     CONF_MQTT_PREFIX,
     CONF_NOTIFICATIONS_ENABLED,
@@ -43,6 +44,13 @@ def _schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 CONF_NOTIFICATIONS_ENABLED,
                 default=d.get(CONF_NOTIFICATIONS_ENABLED, False),
             ): bool,
+            vol.Optional(CONF_GATE_SCRIPT, default=d.get(CONF_GATE_SCRIPT, "")): str,
+            vol.Optional(
+                "night_voice_enabled", default=d.get("night_voice_enabled", False)
+            ): bool,
+            vol.Optional("backup_enabled", default=d.get("backup_enabled", False)): bool,
+            vol.Optional("assets_enabled", default=d.get("assets_enabled", False)): bool,
+            vol.Optional("tv_pip_enabled", default=d.get("tv_pip_enabled", False)): bool,
         }
     )
 

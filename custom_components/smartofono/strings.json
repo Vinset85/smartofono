@@ -10,7 +10,12 @@
           "cmd_secret": "Segreto comandi MQTT (opzionale)",
           "token_url": "URL Token Issuer LiveKit",
           "notify_service": "Servizio notifiche (es. notify.videocitofono)",
-          "notifications_enabled": "Abilita notifiche push integrate (disattiva l'automazione YAML prima)"
+          "notifications_enabled": "Abilita notifiche push integrate (disattiva l'automazione YAML prima)",
+          "gate_script": "Script HA del cancello (es. script.cancello_ingresso)",
+          "night_voice_enabled": "Volume voce giorno/notte integrato",
+          "backup_enabled": "Copia giornaliera del Pi integrata (09:30)",
+          "assets_enabled": "Refresh automatico icone/sfondi all'avvio",
+          "tv_pip_enabled": "Riquadro TV automatico alla squillata"
         }
       },
       "zeroconf_confirm": {
@@ -32,7 +37,12 @@
           "cmd_secret": "Segreto comandi MQTT (opzionale)",
           "token_url": "URL Token Issuer LiveKit",
           "notify_service": "Servizio notifiche (es. notify.videocitofono)",
-          "notifications_enabled": "Abilita notifiche push integrate (disattiva l'automazione YAML prima)"
+          "notifications_enabled": "Abilita notifiche push integrate (disattiva l'automazione YAML prima)",
+          "gate_script": "Script HA del cancello (es. script.cancello_ingresso)",
+          "night_voice_enabled": "Volume voce giorno/notte integrato",
+          "backup_enabled": "Copia giornaliera del Pi integrata (09:30)",
+          "assets_enabled": "Refresh automatico icone/sfondi all'avvio",
+          "tv_pip_enabled": "Riquadro TV automatico alla squillata"
         }
       }
     }

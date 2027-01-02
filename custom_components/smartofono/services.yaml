@@ -1,6 +1,6 @@
 apri_porta:
   name: Apri porta
-  description: Invia il comando di apertura porta al videocitofono Smartofono.
+  description: Apre il cancello (script configurato) e notifica il pannello (porta_aperta).
 risveglia:
   name: Risveglia schermo
   description: Risveglia lo schermo del pannello esterno dallo standby.
@@ -19,27 +19,64 @@ nfc_iscrivi:
       required: true
       selector:
         text:
+    scope:
+      name: Ambito
+      selector:
+        select:
+          options:
+            - porta
+            - cancello
+    label:
+      name: Etichetta
+      selector:
+        text:
+    timeout_sec:
+      name: Timeout iscrizione (secondi)
+      selector:
+        number:
+          min: 5
+          max: 120
 nfc_rimuovi:
   name: Rimuovi badge NFC
-  description: Elimina un badge NFC registrato tramite UID.
+  description: Elimina un badge NFC per UID oppure tutti i tag di un utente per nome (almeno uno).
   fields:
     uid:
       name: UID badge
-      required: true
+      selector:
+        text:
+    nome:
+      name: Nome utente
       selector:
         text:
 volto_iscrivi:
   name: Iscrivi volto
-  description: Avvia l'acquisizione di un nuovo volto sul pannello.
+  description: Registra una foto volto (base64, max 4 MB, un solo volto frontale).
   fields:
     nome:
       name: Nome
       required: true
       selector:
         text:
+    content_b64:
+      name: Foto (base64)
+      required: true
+      selector:
+        text:
+    ext:
+      name: Estensione
+      selector:
+        text:
+    genere:
+      name: Genere
+      selector:
+        select:
+          options:
+            - ""
+            - M
+            - F
 volto_rimuovi:
   name: Rimuovi volto
-  description: Elimina un volto registrato.
+  description: Elimina tutte le foto di una persona registrata.
   fields:
     nome:
       name: Nome
@@ -48,25 +85,31 @@ volto_rimuovi:
         text:
 pin_ospite_crea:
   name: Crea PIN ospite
-  description: Crea un PIN temporaneo a scadenza per un ospite.
+  description: Genera un PIN ospite sul pannello (notifica persistente con il codice).
   fields:
-    nome:
-      name: Nome ospite
-      required: true
+    label:
+      name: Etichetta
       selector:
         text:
-    pin:
-      name: Codice PIN
-      required: true
-      selector:
-        text:
-    ore:
-      name: Durata (ore)
-      default: 24
+    valid_hours:
+      name: Validità (ore)
       selector:
         number:
           min: 1
           max: 720
+    max_uses:
+      name: Usi massimi
+      selector:
+        number:
+          min: 1
+          max: 100
+    scope:
+      name: Ambito
+      selector:
+        select:
+          options:
+            - porta
+            - cancello
 pin_ospite_rimuovi:
   name: Rimuovi PIN ospite
   description: Revoca un PIN ospite esistente.
@@ -74,5 +117,78 @@ pin_ospite_rimuovi:
     pin_id:
       name: ID PIN
       required: true
+      selector:
+        text:
+copia_pi:
+  name: Copia di sicurezza del Pi
+  description: Porta subito sul mini PC l'ultima copia di sicurezza del videocitofono.
+refresh_icone:
+  name: Aggiorna libreria icone
+  description: Rilegge gli avatar in /config/www/vc-icone e li notifica al pannello.
+upload_icona:
+  name: Carica icona
+  description: Salva un nuovo avatar (base64, max 4 MB) nella libreria icone.
+  fields:
+    filename:
+      name: Nome file
+      required: true
+      selector:
+        text:
+    content_b64:
+      name: Contenuto (base64)
+      required: true
+      selector:
+        text:
+delete_icona:
+  name: Elimina icona
+  description: Elimina un avatar dalla libreria icone.
+  fields:
+    filename:
+      name: Nome file
+      required: true
+      selector:
+        text:
+refresh_sfondi:
+  name: Aggiorna libreria sfondi
+  description: Rilegge gli sfondi in /config/www/vc-sfondi e li notifica al pannello.
+upload_sfondo:
+  name: Carica sfondo
+  description: Salva un nuovo sfondo (base64, max 8 MB) nella libreria sfondi.
+  fields:
+    filename:
+      name: Nome file
+      required: true
+      selector:
+        text:
+    content_b64:
+      name: Contenuto (base64)
+      required: true
+      selector:
+        text:
+delete_sfondo:
+  name: Elimina sfondo
+  description: Elimina uno sfondo dalla libreria sfondi.
+  fields:
+    filename:
+      name: Nome file
+      required: true
+      selector:
+        text:
+carica_defaults:
+  name: Carica valori di default
+  description: Ripristina gli helper videocitofono ai valori in videocitofono_defaults.json.
+tv_pip:
+  name: Riquadro TV
+  description: Mostra o chiude il riquadro PiPup sulle Android TV.
+  fields:
+    modo:
+      name: Modo
+      selector:
+        select:
+          options:
+            - show
+            - hide
+    campanello:
+      name: Campanello
       selector:
         text:

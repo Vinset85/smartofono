@@ -30,6 +30,7 @@ async def async_setup_entry(
     history = hass.data.get(DOMAIN, {}).get(f"{entry.entry_id}_history")
     if history is not None:
         entities.append(SmartofonoRegistroSensor(entry, history))
+    entities.append(SmartofonoGuestPinsSensor(entry, prefix))
     async_add_entities(entities)
 
 
@@ -154,3 +155,30 @@ class SmartofonoRegistroSensor(SensorEntity):
         if self._unsub:
             self._unsub()
             self._unsub = None
+
+
+class SmartofonoGuestPinsSensor(_BaseMqttSensor):
+    _attr_name = "PIN ospiti"
+    _attr_icon = "mdi:key-variant"
+
+    def __init__(self, entry: ConfigEntry, prefix: str) -> None:
+        super().__init__(entry, prefix)
+        self._attr_unique_id = f"{entry.entry_id}_guest_pins"
+        self._attr_native_value = 0
+        self._attr_extra_state_attributes: dict[str, Any] = {"items": []}
+
+    async def async_added_to_hass(self) -> None:
+        @callback
+        def _msg(msg: mqtt.ReceiveMessage) -> None:
+            try:
+                data = json.loads(msg.payload)
+                items = data.get("items", []) if isinstance(data, dict) else []
+            except ValueError:
+                items = []
+            self._attr_native_value = len(items)
+            self._attr_extra_state_attributes = {"items": items}
+            self.async_write_ha_state()
+
+        self._unsub = await mqtt.async_subscribe(
+            self.hass, f"{self._prefix}/guest_pins/list", _msg, qos=0
+        )

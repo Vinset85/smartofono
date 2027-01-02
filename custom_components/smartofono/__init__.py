@@ -15,9 +15,14 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import (
     CARD_JS_URL,
+    CONF_ASSETS_ENABLED,
+    CONF_BACKUP_ENABLED,
     CONF_CMD_SECRET,
+    CONF_GATE_SCRIPT,
     CONF_HOST,
     CONF_MQTT_PREFIX,
+    CONF_NIGHT_VOICE_ENABLED,
+    CONF_TV_PIP_ENABLED,
     DEFAULT_HOST,
     DEFAULT_MQTT_PREFIX,
     DOMAIN,
@@ -25,9 +30,13 @@ from .const import (
     STATIC_URL_PREFIX,
 )
 
-from .access import register_access_services
+from .access import async_register_guest_pin_listener, register_access_services
+from .assets import SmartofonoAssets, register_assets_services
+from .backup import SmartofonoBackup
 from .history import SmartofonoHistory
+from .night_voice import SmartofonoNightVoice
 from .notifications import SmartofonoNotifier
+from .tv_pip import SmartofonoTvPip
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,20 +59,40 @@ async def async_publish_cmd(
     action: str,
     extra: dict[str, Any] | None = None,
 ) -> None:
-    """Pubblica un comando MQTT verso il pannello Raspberry Pi."""
+    """Pubblica un comando MQTT verso il pannello Raspberry Pi.
+
+    Protocollo reale del pannello: topic `{prefix}/cmd` con payload
+    `{"action": ..., "token": ...}` (come `pyscript/mqtt_cmd.py` legacy).
+    `apri_porta` non e' un'azione MQTT del Pi: si chiama lo script HA del
+    cancello (opzione `gate_script`) e si pubblica `porta_aperta` su
+    `{prefix}/chiamata`, come `script.videocitofono_apri_porta` legacy.
+    """
     prefix = entry.options.get(
         CONF_MQTT_PREFIX, entry.data.get(CONF_MQTT_PREFIX, DEFAULT_MQTT_PREFIX)
     ).strip("/")
     secret = entry.options.get(
         CONF_CMD_SECRET, entry.data.get(CONF_CMD_SECRET, "")
     ).strip()
-    payload: dict[str, Any] = {"cmd": action}
+    if action == "apri_porta":
+        gate = entry.options.get(
+            CONF_GATE_SCRIPT, entry.data.get(CONF_GATE_SCRIPT, "")
+        ).strip()
+        if gate and "." in gate:
+            g_domain, g_name = gate.split(".", 1)
+            try:
+                await hass.services.async_call(g_domain, g_name, {}, blocking=False)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Smartofono: gate script %s non chiamato: %s", gate, err)
+        await mqtt.async_publish(hass, f"{prefix}/chiamata", "porta_aperta", qos=1, retain=False)
+        return
+    mqtt_action = {"risveglia": "wake"}.get(action, action)
+    payload: dict[str, Any] = {"action": mqtt_action}
     if extra:
         payload.update(extra)
     if secret:
         payload["token"] = secret
     await mqtt.async_publish(
-        hass, f"{prefix}/cmd/{action}", json.dumps(payload), qos=1, retain=False
+        hass, f"{prefix}/cmd", json.dumps(payload), qos=1, retain=False
     )
 
 
@@ -111,6 +140,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.services.has_service(DOMAIN, "pulisci_registro"):
         hass.services.async_register(DOMAIN, "pulisci_registro", _handle_pulisci_registro)
     register_access_services(hass, entry, async_publish_cmd)
+    entry.async_on_unload(await async_register_guest_pin_listener(hass, entry))
+
+    def _opt(key: str, default: bool = False) -> bool:
+        return bool(entry.options.get(key, entry.data.get(key, default)))
+
+    cancels: list[Any] = []
+
+    tv_pip = SmartofonoTvPip(hass, entry, async_publish_cmd)
+    await tv_pip.async_start(auto=_opt(CONF_TV_PIP_ENABLED))
+    cancels.append(tv_pip.async_stop)
+    hass.data[DOMAIN][f"{entry.entry_id}_tv_pip"] = tv_pip
+
+    if _opt(CONF_NIGHT_VOICE_ENABLED):
+        night_voice = SmartofonoNightVoice(hass, entry)
+        cancels.extend(await night_voice.async_start())
+    if _opt(CONF_BACKUP_ENABLED):
+        backup = SmartofonoBackup(hass, entry)
+        cancels.extend(await backup.async_start())
+    if _opt(CONF_ASSETS_ENABLED):
+        assets = SmartofonoAssets(hass, entry, async_publish_cmd)
+        cancels.extend(await assets.async_start())
+    register_assets_services(hass, entry, async_publish_cmd)
+
+    async def _stop_modules() -> None:
+        for cancel in cancels:
+            try:
+                result = cancel()
+                if result is not None:
+                    await result
+            except Exception:  # noqa: BLE001
+                pass
+
+    entry.async_on_unload(_stop_modules)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     notifier = SmartofonoNotifier(hass, entry, async_publish_cmd)
@@ -129,6 +191,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     notifier = hass.data.get(DOMAIN, {}).pop(f"{entry.entry_id}_notifier", None)
     if notifier:
         await notifier.async_stop()
+    tv_pip = hass.data.get(DOMAIN, {}).pop(f"{entry.entry_id}_tv_pip", None)
+    if tv_pip:
+        await tv_pip.async_stop()
     history = hass.data.get(DOMAIN, {}).pop(f"{entry.entry_id}_history", None)
     if history:
         await history.async_stop()
