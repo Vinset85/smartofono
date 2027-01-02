@@ -462,6 +462,8 @@
       const sotto = this._root.getElementById('sotto');
       if (!tit) return;
       tit.textContent = this._cfg.title || 'Ingresso dal vivo';
+      // Facoltativo: limita l'altezza quando la card occupa piu' colonne.
+      box.style.maxHeight = this._cfg.max_height || '';
       const etichette = {
         idle: '', avvio: 'avvio…', attesa: 'in attesa',
         live: 'in diretta', scaduta: 'terminata', errore: 'errore',

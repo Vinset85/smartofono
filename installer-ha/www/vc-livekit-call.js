@@ -897,6 +897,7 @@
   }
   .self {
     position: absolute;
+    z-index: 5;
     right: 16px; bottom: 96px;
     width: 22vw; max-width: 240px; min-width: 120px;
     aspect-ratio: 4/3;
@@ -913,6 +914,7 @@
   }
   .controls {
     position: absolute; left: 0; right: 0; bottom: 0;
+    z-index: 10;
     display: flex; justify-content: center; gap: 18px;
     padding: 16px;
     background: linear-gradient(transparent, rgba(0,0,0,0.55));
@@ -945,6 +947,7 @@
   .ring-overlay {
     position: absolute;
     left: 0; right: 0; bottom: 0;
+    z-index: 10;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1038,7 +1041,8 @@
     gap: 8px;
   }
   .status {
-    position: absolute; top: 12px; left: 12px;
+    position: absolute;
+    z-index: 12; top: 12px; left: 12px;
     padding: 6px 12px;
     background: rgba(0,0,0,0.5);
     border-radius: 999px;

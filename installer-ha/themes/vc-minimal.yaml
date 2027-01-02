@@ -37,6 +37,23 @@ Videocitofono Minimal:
   ha-card-border-width: "0"
   ha-card-box-shadow: "0 1px 3px rgba(16,24,40,0.06)"
 
+  # --- Input e selettori (chiari anche con tema scuro di sistema) ----------
+  input-fill-color: "#f3f5f7"
+  input-hover-line-color: "#2f7d4f"
+  input-idle-line-color: "rgba(31,36,48,0.18)"
+  input-ink-color: "#1f2430"
+  input-label-ink-color: "#6b7280"
+  input-dropdown-icon-color: "#4a5b6b"
+  mdc-text-field-fill-color: "#f3f5f7"
+  mdc-text-field-ink-color: "#1f2430"
+  mdc-text-field-label-ink-color: "#6b7280"
+  mdc-select-fill-color: "#f3f5f7"
+  mdc-select-ink-color: "#1f2430"
+  mdc-select-label-ink-color: "#6b7280"
+  mdc-select-dropdown-icon-color: "#4a5b6b"
+  mdc-theme-surface: "#ffffff"
+  mdc-theme-on-surface: "#1f2430"
+
   # --- Spaziatura -----------------------------------------------------------
   # Le prime due riguardano le colonne di sezioni della vista, le altre due la
   # griglia interna di ciascuna sezione: vanno tenute uguali, altrimenti i
