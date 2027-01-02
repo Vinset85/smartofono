@@ -86,7 +86,12 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         host = self._discovered_host or DEFAULT_HOST
         errors: dict[str, str] = {}
-        from .pairing import claim_panel_sync, detect_ha_lan_ip, generate_cmd_secret
+        from .pairing import (
+    claim_panel_sync,
+    detect_ha_lan_ip,
+    generate_cmd_secret,
+    read_livekit_token_secret,
+)
 
         ha_ip = detect_ha_lan_ip(host) or "homeassistant.local"
         auto_token_url = f"http://{ha_ip}:8081/token"
@@ -96,6 +101,14 @@ class SmartofonoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             pairing_code = str(user_input.get("pairing_code", "")).strip()
             cmd_secret = str(user_input.get(CONF_CMD_SECRET, "")).strip()
             token_secret = str(user_input.get("token_secret", "")).strip()
+            if not token_secret:
+                token_secret = await self.hass.async_add_executor_job(
+                    read_livekit_token_secret, self.hass.config.config_dir
+                )
+            if not token_secret:
+                st = self.hass.states.get("input_text.videocitofono_lk_token")
+                if st and st.state not in ("unknown", "unavailable", ""):
+                    token_secret = str(st.state).strip()
             if pairing_code:
                 if not cmd_secret:
                     cmd_secret = generate_cmd_secret()

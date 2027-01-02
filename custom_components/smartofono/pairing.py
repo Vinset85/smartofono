@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import secrets
 import socket
 import urllib.error
@@ -18,6 +19,19 @@ PAIRING_TIMEOUT = 10
 def generate_cmd_secret() -> str:
     """Genera una chiave condivisa crittograficamente sicura per i comandi MQTT."""
     return secrets.token_hex(32)
+
+
+def read_livekit_token_secret(config_dir: str) -> str:
+    """Legge il token_secret condiviso dall'add-on smartofono_livekit."""
+    try:
+        path = os.path.join(config_dir, ".smartofono_livekit.json")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return str(data.get("token_secret") or "").strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
 
 
 def detect_ha_lan_ip(target_host: str = "1.1.1.1") -> str:

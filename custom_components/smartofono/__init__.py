@@ -158,6 +158,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             or entry.options.get(CONF_TOKEN_URL, entry.data.get(CONF_TOKEN_URL, ""))
         ).strip()
         token_secret = str(call.data.get("token_secret", "")).strip()
+        if not token_secret:
+            from .pairing import read_livekit_token_secret
+
+            token_secret = await hass.async_add_executor_job(
+                read_livekit_token_secret, hass.config.config_dir
+            )
+        if not token_secret:
+            st = hass.states.get("input_text.videocitofono_lk_token")
+            if st and st.state not in ("unknown", "unavailable", ""):
+                token_secret = str(st.state).strip()
         ok, err = await hass.async_add_executor_job(
             lambda: claim_panel_sync(
                 host,

@@ -56,6 +56,17 @@ chmod 775 "$REC_DIR" || true
 rm -rf /out
 ln -s "$REC_DIR" /out
 
+# Condivide il token_secret con l'integrazione HA (zero copia-incolla)
+TOKEN_ISSUER_SECRET="$TOKEN_ISSUER_SECRET" DOMAIN="$DOMAIN" python3 -c '
+import json, os, pathlib
+p = pathlib.Path("/homeassistant/.smartofono_livekit.json")
+p.write_text(json.dumps({
+    "token_secret": os.environ.get("TOKEN_ISSUER_SECRET", ""),
+    "domain": os.environ.get("DOMAIN", ""),
+}, indent=2) + "\n", encoding="utf-8")
+os.chmod(p, 0o600)
+' || true
+
 # Render config runtime in /tmp/lk
 mkdir -p /tmp/lk
 sed \
