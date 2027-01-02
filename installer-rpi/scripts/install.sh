@@ -201,6 +201,11 @@ sudo install -m 0644 "$REPO_ROOT/config/mosquitto-videocitofono.conf" \
     "$APP_ROOT/config/mosquitto-videocitofono.conf"
 sudo install -m 0644 "$REPO_ROOT/config/go2rtc.yaml" \
     "$APP_ROOT/config/go2rtc.yaml"
+# go2rtc.service legge la config da /var/lib/go2rtc/go2rtc.yaml
+if [ -d /var/lib/go2rtc ]; then
+    sudo install -m 0644 "$REPO_ROOT/config/go2rtc.yaml" \
+        /var/lib/go2rtc/go2rtc.yaml
+fi
 sudo chown -R "$APP_USER:$APP_USER" "$APP_ROOT/config"
 
 echo "--> MQTT auth (opzionale: sudo setup-mqtt-auth.sh)"

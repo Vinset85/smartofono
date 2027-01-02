@@ -383,6 +383,11 @@ def test_anteprima_richiede_firma_ha():
     js = (ROOT / "www" / "vc-livekit-preview.js").read_text()
     assert "auth/sign_path" in js
     assert "authSig=" in js
+    # Dopo un'interruzione di go2rtc la card deve riagganciare anche da
+    # 'live', altrimenti resta IN DIRETTA con schermo nero per sempre.
+    assert "SESS.stato === 'live'" not in js.split("_retryStream() {", 1)[1].split("}", 1)[0]
+    go2 = (ROOT.parent / "installer-rpi" / "config" / "go2rtc.yaml").read_text()
+    assert "--rotation 180" not in go2
 
 
 def test_token_issuer_blindato():

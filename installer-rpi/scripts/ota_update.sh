@@ -32,6 +32,11 @@ _sync_app() {
     --exclude='config/config.yaml' \
     --exclude='config/config.override.yaml' \
     "$REPO_DIR/installer-rpi/app/" "$APP_DIR/app/"
+  # go2rtc.service legge la config da /var/lib/go2rtc/go2rtc.yaml
+  if [[ -d /var/lib/go2rtc ]]; then
+    sudo install -m 0644 "$REPO_DIR/installer-rpi/config/go2rtc.yaml" \
+      /var/lib/go2rtc/go2rtc.yaml
+  fi
 }
 
 if [[ ! -d "$REPO_DIR/.git" ]]; then

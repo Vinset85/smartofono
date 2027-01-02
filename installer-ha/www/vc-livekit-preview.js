@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  const VC_PREV_BUILD = 'vc-livekit-preview 2026.12.26-1';
+  const VC_PREV_BUILD = 'vc-livekit-preview 2027.01.02-2';
   const CALL_ENTITY = 'binary_sensor.stato_chiamata_videocitofono';
   const STREAM = '/go2rtc/api/stream.mp4?src=pi5cam_h264';
   const ATTESA_VIDEO_MS = 25000;
@@ -244,12 +244,15 @@
     }
 
     _retryStream() {
+      // Anche da 'live': se go2rtc si ferma/riparte (pausa camera per
+      // volto/chiamata, restart), lo stream MSE si interrompe e il video
+      // va in errore restando nero con badge IN DIRETTA. Senza retry lo
+      // schermo resta nero per sempre: riaggancia con URL firmata nuova.
       if (!SESS.voglio) return;
-      if (SESS.stato === 'live') return;
       if (SESS.retryTimer) return;
       SESS.retryTimer = setTimeout(() => {
         SESS.retryTimer = null;
-        if (!SESS.voglio || SESS.stato === 'live') return;
+        if (!SESS.voglio) return;
         this._agganciaStream();
       }, RETRY_MS);
     }

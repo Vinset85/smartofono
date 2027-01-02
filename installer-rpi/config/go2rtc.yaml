@@ -24,7 +24,7 @@ streams:
     # keyframe" dopo il negoziato WebRTC: il primo frame visibile arriva in
     # ≤500ms invece di ≤1s. Costo: ~+15% di bitrate (keyframes pesanti).
     # Compensato lasciando 3 Mbit/s totali che restano sufficienti a 720p.
-    - exec:rpicam-vid -t 0 --nopreview --rotation 180
+    - exec:rpicam-vid -t 0 --nopreview
         --width 1280 --height 720 --framerate 30
         --codec h264 --profile baseline --level 4.2
         --inline --intra 15 --flush 1
@@ -62,7 +62,7 @@ streams:
     - exec:/usr/local/bin/vc-mic-ffmpeg#audio=opus
 
   pi5cam_sub:
-    - exec:rpicam-vid -t 0 --nopreview --rotation 180
+    - exec:rpicam-vid -t 0 --nopreview
         --width 640 --height 360 --framerate 15
         --codec h264 --profile baseline --level 4.0
         --inline --intra 15 --flush 1
